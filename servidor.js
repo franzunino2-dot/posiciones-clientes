@@ -245,7 +245,21 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
     if (m && Math.abs(m.q - a.cantidad) <= Math.max(1, Math.abs(a.cantidad) * 0.005)) { co = m.u / factorUnidad; costoDeCompras = true; }
     return { t: a.ticker, n: a.especie, c: a.cantidad, p: a.precio, co, pa: a.precio, factorUnidad, ...(costoDeCompras ? { costoDeCompras: true, costoMoneda: /usd/i.test(a.tipoActivo || '') ? 'USD' : 'ARS' } : {}) };
   };
-  const activos = p.activos || [];
+  // Posiciones cerradas: Gallo sigue listando tickers con cantidad cero o con restos ínfimos de redondeo (ej. 0,0000004 unidades) o
+  // de cuotapartes (valor menor a $ 1). No son tenencias abiertas: se sacan de todas las pantallas. Una posición con cantidad
+  // pero sin precio (precio 0) NO se considera cerrada, porque sigue estando.
+  const cerrada = a => Math.abs(num(a.cantidad)) < 1e-3 || (num(a.precio) > 0 && Math.abs(num(a.importe)) < 1);
+  // Ventas ya concertadas que todavía no liquidaron (ej. una venta de hoy con liquidación mañana): Gallo sigue informando esas
+  // unidades en la tenencia y a la vez el resultado ya figura como realizado. Se descuentan para no mostrarlas abiertas ni contarlas
+  // dos veces. Si lo pendiente fuera más que lo que Gallo informa, se deja como está (no hay forma de saber qué ya descontó).
+  const pendientes = historial.pendientesDe(cod);
+  const sinVendido = a => {
+    const v = (pendientes[a.ticker] || {}).v || 0, q = num(a.cantidad);
+    if (!(v < 0) || !(q > 0) || q + v < -1e-6) return a;
+    const rest = Math.max(0, q + v);
+    return { ...a, cantidad: rest, importe: num(a.importe) * rest / q };
+  };
+  const activos = (p.activos || []).map(sinVendido).filter(a => !cerrada(a));
   const detallePesos = activos.filter(a => !/usd/i.test(a.tipoActivo || '') && a.ticker).map(conFactor);
   // Las especies que cotizan en dólares vienen de Gallo con precio/costo/importe en PESOS (ej. GD30 a
   // 87.400 = USD 57 x 1.532). Se pasan a USD con el mismo tipo de cambio que usa la app para

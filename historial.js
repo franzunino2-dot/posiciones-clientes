@@ -227,15 +227,56 @@ function crearHistorial({ galloPost, listarComitentes }) {
     return importador().reconstruirActivity(filas);
   }
 
+  // Compras y ventas de títulos concertadas que todavía no liquidaron (fecha de liquidación posterior a hoy). La tenencia que informa
+  // Gallo es la liquidada: una venta de hoy sigue figurando ahí hasta que liquida, y a la vez ya está en las ganancias realizadas.
+  // Se guarda la lista con su fecha de liquidación para decidir al leerla (una venta que liquidó ayer ya no cuenta como pendiente).
+  function unidadesPendientes(h) {
+    const hoy = isoHoy(), salida = [];
+    [...h.pesos, ...h.usd].forEach(x => {
+      if (!x.t || !x.q || !x.fl || x.fl <= hoy || OPCIONES.has(x.c) || FUTUROS.has(x.c)) return;
+      const tipo = tipoDe(x.c, h.codigos[x.c]);
+      if (tipo === 'Compra' || tipo === 'Venta') salida.push({ t: x.t, q: x.q, fl: x.fl });
+    });
+    return salida;
+  }
+
   async function actualizar(id) {
     const h = await bajar(id);
     try { await actualizarHoy(id); } catch (e) { /* sin operaciones del día: queda lo de la cuenta corriente */ }
-    const g = aGanancias(conHoy(id, h));
+    const h2 = conHoy(id, h);
+    const g = aGanancias(h2);
     fs.writeFileSync(archivo(id), JSON.stringify(h));
-    indice[String(id)] = { v: VERSION, fmt: FORMATO, actualizado: h.actualizado, ganancias: g.ganancias, costos: g.costos, operaciones: g.operaciones };
+    indice[String(id)] = { v: VERSION, fmt: FORMATO, actualizado: h.actualizado, ganancias: g.ganancias, costos: g.costos, operaciones: g.operaciones, pendientes: unidadesPendientes(h2) };
     if (++sucio >= 25) guardarIndice();
     const suma = mon => Math.round(g.ganancias.filter(x => x.moneda === mon).reduce((a, x) => a + x.ventaRescate - x.costo, 0));
     return { id: String(id), pesos: h.pesos.length, usd: h.usd.length, ganancias: g.ganancias.length, realizadoARS: suma('ARS'), realizadoUSD: suma('USD'), primera: g.ganancias.map(x => x.fecha).sort()[0] || null, sucios: g.sucios, mixtos: g.mixtos.length, ignorados: g.ignorados };
+  }
+
+  // Rearma el índice de una cuenta (ganancias, costos y pendientes) desde lo ya guardado más las operaciones de hoy; no va a Gallo.
+  function reindexar(id) {
+    const h = JSON.parse(fs.readFileSync(archivo(id), 'utf8')), h2 = conHoy(id, h), g = aGanancias(h2);
+    indice[String(id)] = { ...indice[String(id)], ganancias: g.ganancias, costos: g.costos, operaciones: g.operaciones, pendientes: unidadesPendientes(h2) };
+    sucio++;
+  }
+  // Pasada liviana sobre todas las cuentas: trae solo las operaciones del día (OperacionesDia) y rearma lo que cambió, así una venta
+  // de hoy deja de figurar como tenencia abierta aunque nadie haya abierto esa cuenta.
+  let corriendoHoy = false;
+  async function refrescarHoy() {
+    if (corriendoHoy) return;
+    corriendoHoy = true;
+    try {
+      let cola = Object.keys(indice);
+      await Promise.all(Array.from({ length: 2 }, async () => {
+        while (cola.length) {
+          const id = cola.shift();
+          try {
+            const n = await actualizarHoy(id);
+            if (n > 0 || (indice[id].pendientes || []).length || !indice[id].pendientes) reindexar(id);
+          } catch (e) { /* esta cuenta queda como estaba */ }
+          await dormir(120);
+        }
+      }));
+    } finally { guardarIndice(); corriendoHoy = false; }
   }
 
   function obsoleta(id) {
@@ -273,10 +314,17 @@ function crearHistorial({ galloPost, listarComitentes }) {
     refrescarTodas,
     gananciasDe: id => indice[String(id)] || null,
     costosDe: id => (indice[String(id)] || {}).costos || null,
+    // Ventas y compras sin liquidar por ticker: { GGAL: { v: -40 (ventas, negativo), c: 10 (compras) } }.
+    pendientesDe: id => {
+      const hoy = isoHoy(), r = {};
+      ((indice[String(id)] || {}).pendientes || []).filter(x => x.fl > hoy).forEach(x => { const e = r[x.t] || (r[x.t] = { v: 0, c: 0 }); if (x.q < 0) e.v += x.q; else e.c += x.q; });
+      return r;
+    },
     ids: () => Object.keys(indice),
     // Los movimientos se arman al pedirlos desde lo guardado: así un cambio de clasificación no obliga a volver a bajar todo.
     movimientosDe: id => { try { return aMovimientos(conHoy(id, JSON.parse(fs.readFileSync(archivo(id), 'utf8')))); } catch (e) { return null; } },
     actualizarHoy,
+    refrescarHoy,
     crudoDe: id => { try { return JSON.parse(fs.readFileSync(archivo(id), 'utf8')); } catch (e) { return null; } },
     // Arranque: espera un poco a que el servidor esté listo, baja lo que falta y revisa cada 3 horas.
     iniciar() {
@@ -292,6 +340,10 @@ function crearHistorial({ galloPost, listarComitentes }) {
       const ciclo =() => refrescarTodas(false).catch(e => { estado.ultimoError = String(e.message || e).slice(0, 160); });
       setTimeout(ciclo, 20000);
       setInterval(ciclo, 3 * 3600 * 1000);
+      // Operaciones del día de todas las cuentas: al arrancar y cada 30 minutos en horario de mercado (lunes a viernes, 9 a 20 h).
+      const hoy = () => refrescarHoy().catch(e => { estado.ultimoError = String(e.message || e).slice(0, 160); });
+      setTimeout(hoy, 45000);
+      setInterval(() => { const d = new Date(), h = d.getHours(); if (d.getDay() > 0 && d.getDay() < 6 && h >= 9 && h < 20) hoy(); }, 30 * 60 * 1000);
     },
   };
 }
