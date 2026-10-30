@@ -109,7 +109,7 @@ function mlPintar() {
             <span class="mk-nota">Hasta ${ML_ADJ_MAX} archivos y 5 MB en total (PDF, imágenes, Excel, Word, CSV). Cada cliente recibe su copia.</span>
             ${ML.adj.map((a, i) => `<span class="ml-adj-it">${mlEsc(a.nombre)} <span class="mk-nota">${mlTam(a.tam)}</span><button class="ml-x" title="Quitar" onclick="mlQuitarAdjunto(${i})">×</button></span>`).join("")}
           </div>
-          <p class="mk-nota">Se agrega solo: saludo ("Hola, Nombre:" cuando se conoce el nombre), firma, pie legal de Equanima Securities y la opción de baja.</p>
+          <p class="mk-nota">Se agrega solo: saludo en plural ("Estimados:"), firma, pie legal de Equanima Securities y la opción de baja.</p>
         </section>
         <section class="mk-card">
           <h3>3 · A QUIÉN</h3>

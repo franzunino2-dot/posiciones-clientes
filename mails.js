@@ -143,7 +143,7 @@ ${boton ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0"
 <tr><td style="background-color:${C.dark};padding:22px 44px;font-family:${FUENTE};">
 <p style="margin:0;font-size:11px;line-height:1.6;color:${C.soft};">Equanima Securities S.A. es Agente de Liquidación y Compensación propio, Matrícula CNV N.º 191, y Agente de Colocación y Distribución Integral de FCI, Matrícula CNV N.º 197. Miembro de BYMA, A3 Mercados y MAV. Los valores negociables se registran en subcuentas comitentes a nombre de cada titular en Caja de Valores S.A.</p>
 <p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">Este mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.</p>
-<p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">Si no querés recibir más comunicaciones, respondé este mail con la palabra BAJA. · <a href="mailto:${MAIL_INFO}" style="color:#FFFFFF;">${MAIL_INFO}</a></p>
+<p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">Si no desean recibir más comunicaciones, respondan este mail con la palabra BAJA. · <a href="mailto:${MAIL_INFO}" style="color:#FFFFFF;">${MAIL_INFO}</a></p>
 </td></tr>
 </table></td></tr></table></body></html>`;
 }
@@ -151,10 +151,11 @@ const textoMail = ({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl }) =
   segmento ? String(segmento).toUpperCase() : '', titulo, '', saludo, '', String(cuerpo || '').replace(/\*\*/g, '').trim(),
   botonTexto ? `\n${limpiaLinea(botonTexto)}: ${urlBoton(botonUrl)}` : '',
   '\nMuchas gracias,\nEquipo Equanima Securities\nEquanima Securities S.A.\nALyC Propio CNV N.º 191 · ACyDI CNV N.º 197\nAlicia M. de Justo 140, 1B, CP1107 CABA, Argentina\nwww.equanimasecurities.com',
-  '\n--\nEste mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.\nSi no querés recibir más comunicaciones, respondé este mail con la palabra BAJA.',
+  '\n--\nEste mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.\nSi no desean recibir más comunicaciones, respondan este mail con la palabra BAJA.',
 ].join('\n');
 
-const saludoDe = nombre => (nombrePila(nombre) ? `Hola, ${nombrePila(nombre)}:` : 'Estimados:');
+// Los mails de Equanima se escriben siempre en plural: el saludo es "Estimados:" para todos.
+const saludoDe = () => 'Estimados:';
 // Los campos del mail tal como llegan del panel, con el título por defecto igual al asunto.
 const campos = b => ({
   asunto: sinGuionLargo(limpiaLinea(b.asunto)), titulo: sinGuionLargo(limpiaLinea(b.titulo) || limpiaLinea(b.asunto)), segmento: limpiaLinea(b.segmento).slice(0, 40),
@@ -178,7 +179,7 @@ async function enviarUno(tr, c, { a, mail, nombre, prefijoAsunto = '', adjuntos:
 function htmlVista(mail) {
   const datos = {};
   Object.entries(IMAGENES).forEach(([cid, p]) => { if (fs.existsSync(p)) datos[cid] = 'data:image/png;base64,' + fs.readFileSync(p).toString('base64'); });
-  return htmlMail({ ...campos(mail), saludo: 'Hola, Nombre:' }, cid => datos[cid] || '');
+  return htmlMail({ ...campos(mail), saludo: 'Estimados:' }, cid => datos[cid] || '');
 }
 function anotar(linea) { try { fs.mkdirSync(DIR, { recursive: true }); fs.appendFileSync(LOG, JSON.stringify(linea) + '\n'); } catch (e) { /* ignorar */ } }
 
@@ -260,7 +261,7 @@ function registrar(app, { requireAuth, comitentes }) {
       // Voz y reglas de EQUANIMA-DOCS.md (guía de piezas del grupo). Securities opera: nunca se le atribuye a Equanima Capital ni al revés.
       const sistema = `Sos quien redacta los mails de Equanima Securities S.A., Agente de Liquidación y Compensación propio (CNV N.º 191), a sus clientes. Equanima Securities opera en el mercado de capitales; el asesoramiento y la estructuración financiera son de Equanima Capital S.A., otra sociedad: no mezcles lo que hace cada una.
 Voz:
-- Español rioplatense con tuteo institucional ("vos", "tenés", "podés", "escribinos"); nunca "tú" ni "usted".
+- Español rioplatense, SIEMPRE en plural: te dirigís a los clientes como "ustedes" ("pueden", "tienen", "escríbannos", "consulten", "recuerden"). Nunca uses "vos", "tenés", "podés" ni "usted"/"tú" en singular. Los verbos y pronombres de segunda persona van siempre en plural. Si hablás de Equanima, usá "nosotros" ("les informamos", "ponemos a su disposición").
 - Tono sobrio, concreto y profesional. Frases cortas. Sin emojis, sin signos de exclamación y sin superlativos vacíos ("increíble", "único", "líder").
 - Puntuación: nunca uses el guion largo (—) ni el guion medio (–), ni para incisos, ni para rangos, ni para listas. Usá punto, dos puntos, coma o paréntesis. Para rangos: "de 10 a 12". Para negativos, el guion corto normal ("-3,2%").
 - Números en formato argentino, tal como vienen en lo que te pasan (punto de miles, coma decimal: "2.410.520", "38,4%", "$1.523"). No los reformatees ni los redondees.
