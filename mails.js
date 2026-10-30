@@ -122,16 +122,34 @@ function prepararAdjuntos(lista) {
 function htmlMail({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl }, img = cid => `cid:${cid}`) {
   const boton = limpiaLinea(botonTexto).slice(0, 60);
   return `<!doctype html>
-<html lang="es-AR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(titulo)}</title></head>
-<body style="margin:0;padding:0;background-color:${C.alt};">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${C.alt};"><tr><td align="center" style="padding:32px 16px;">
-<table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="width:640px;max-width:100%;background-color:#FFFFFF;border-radius:2px;overflow:hidden;">
-<tr><td align="left" style="background-color:${C.deep};padding:26px 40px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td align="left" valign="middle" style="line-height:0;"><img src="${img('logo-blanco')}" alt="Equanima Securities" width="107" height="24" style="display:block;height:24px;width:auto;border:0;"></td>
-<td width="22" valign="middle" style="width:22px;line-height:0;"><img src="${img('delta-blanco')}" alt="" width="22" height="22" style="display:block;border:0;width:22px;height:22px;"></td>
+<html lang="es" xml:lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Language" content="es"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting"><meta name="format-detection" content="telephone=no,date=no,address=no,email=no"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only">
+<title>${esc(titulo)}</title>
+<style>
+  /* Teléfono: más aire para el texto y el logo y el triangulito de la cabecera un poco más grandes. */
+  @media only screen and (max-width:520px) {
+    .ext { padding:12px 6px !important; }
+    .cab { padding:20px 20px !important; }
+    .logo { width:140px !important; height:32px !important; }
+    .delta { width:30px !important; height:30px !important; }
+    .cuerpo { padding:28px 22px 6px !important; }
+    .firma { padding:18px 22px 28px !important; }
+    .firma-img { width:64px !important; height:65px !important; }
+    .firma-td { width:64px !important; padding-right:12px !important; }
+    .pie { padding:20px 22px !important; }
+  }
+</style></head>
+<body lang="es" style="margin:0;padding:0;background-color:${C.alt};">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#EDF1F4;">${esc(titulo)}. Comunicado de Equanima Securities para sus clientes.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${C.alt};"><tr><td class="ext" align="center" style="padding:32px 16px;">
+<!--[if mso]><table role="presentation" width="640" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;margin:0 auto;background-color:#FFFFFF;border-radius:2px;overflow:hidden;">
+<tr><td class="cab" align="left" style="background-color:${C.deep};padding:26px 40px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;"><tr>
+<td align="left" valign="middle" width="100%" style="width:100%;line-height:0;"><img class="logo" src="${img('logo-blanco')}" alt="Equanima Securities" width="107" height="24" style="display:block;border:0;width:107px;height:24px;"></td>
+<td align="right" valign="middle" width="34" style="width:34px;padding-left:12px;line-height:0;white-space:nowrap;"><img class="delta" src="${img('delta-blanco')}" alt="" width="22" height="22" style="display:block;border:0;width:22px;height:22px;"></td>
 </tr></table></td></tr>
-<tr><td style="padding:36px 44px 8px;font-family:${FUENTE};">
+<tr><td class="cuerpo" lang="es" style="padding:36px 44px 8px;font-family:${FUENTE};">
 ${segmento ? `<p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:1.5px;text-transform:uppercase;color:${C.muted};">${esc(segmento)}</p>` : ''}
 <h1 style="margin:${segmento ? 8 : 0}px 0 0;font-size:19px;line-height:1.3;font-weight:bold;color:${C.deep};">${esc(titulo)}</h1>
 <p style="margin:18px 0 0;font-size:14px;line-height:1.6;color:${C.muted};">${esc(saludo)}</p>
@@ -139,19 +157,21 @@ ${bloquesCuerpo(cuerpo)}
 ${boton ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px;"><tr><td align="center" style="background-color:${C.deep};border-radius:999px;"><a href="${esc(urlBoton(botonUrl))}" style="display:inline-block;padding:13px 30px;font-family:${FUENTE};font-size:14px;font-weight:bold;color:#FFFFFF;text-decoration:none;">${esc(boton)}</a></td></tr></table>` : ''}
 <p style="margin:18px 0 0;font-size:14px;line-height:1.6;color:${C.muted};">Muchas gracias,</p>
 </td></tr>
-<tr><td style="padding:24px 44px 34px;font-family:${FUENTE};">
+<tr><td class="firma" lang="es" style="padding:24px 44px 34px;font-family:${FUENTE};">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="97" valign="top" style="width:97px;padding-right:16px;line-height:0;"><img src="${img('delta')}" alt="" width="97" height="98" style="display:block;border:0;width:97px;height:98px;"></td>
+<td class="firma-td" width="97" valign="top" style="width:97px;padding-right:16px;line-height:0;"><img class="firma-img" src="${img('delta')}" alt="" width="97" height="98" style="display:block;border:0;width:97px;height:98px;"></td>
 <td valign="top" style="padding-left:16px;border-left:1px solid #CBD3D6;">
 <p style="margin:0;font-size:14px;line-height:1.4;font-weight:bold;color:${C.deep};">Equipo Equanima Securities</p>
 <p style="margin:4px 0 0;font-size:12px;line-height:1.55;color:${C.muted};">Equanima Securities S.A.<br>ALyC Propio CNV N.º 191 · ACyDI CNV N.º 197<br>Alicia M. de Justo 140, 1B, CP1107 CABA, Argentina<br><a href="https://www.equanimasecurities.com" style="color:${C.deep};">www.equanimasecurities.com</a></p>
 </td></tr></table></td></tr>
-<tr><td style="background-color:${C.dark};padding:22px 44px;font-family:${FUENTE};">
+<tr><td class="pie" lang="es" style="background-color:${C.dark};padding:22px 44px;font-family:${FUENTE};">
 <p style="margin:0;font-size:11px;line-height:1.6;color:${C.soft};">Equanima Securities S.A. es Agente de Liquidación y Compensación propio, Matrícula CNV N.º 191, y Agente de Colocación y Distribución Integral de FCI, Matrícula CNV N.º 197. Miembro de BYMA, A3 Mercados y MAV. Los valores negociables se registran en subcuentas comitentes a nombre de cada titular en Caja de Valores S.A.</p>
 <p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">Este mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.</p>
 <p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">Si no desean recibir más comunicaciones, respondan este mail con la palabra BAJA. · <a href="mailto:${MAIL_INFO}" style="color:#FFFFFF;">${MAIL_INFO}</a></p>
 </td></tr>
-</table></td></tr></table></body></html>`;
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table></body></html>`;
 }
 const textoMail = ({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl }) => [
   segmento ? String(segmento).toUpperCase() : '', titulo, '', saludo, '', String(cuerpo || '').replace(/\*\*/g, '').trim(),
