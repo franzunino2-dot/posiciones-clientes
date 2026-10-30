@@ -22,6 +22,7 @@ const DIR = path.join(__dirname, 'mercado');
 const LOG = path.join(DIR, 'mails-envios.jsonl');
 const BAJAS = path.join(DIR, 'mails-baja.json');
 const GRUPOS = path.join(DIR, 'mails-grupos.json');
+const DIFUSION = path.join(DIR, 'mails-difusion.json');
 // Imágenes del mail (PNG de alta resolución de la marca): viajan como adjuntos en línea (cid) y en la vista previa van incrustadas.
 const IMAGENES = {
   'logo-blanco': path.join(__dirname, 'mail-logo-blanco.png'),
@@ -61,6 +62,11 @@ function nombrePila(nombre) {
   const n = m[1].trim().split(/\s+/)[0].toLowerCase();
   return n.charAt(0).toUpperCase() + n.slice(1);
 }
+
+// Lista de difusión: los mails a los que se manda por defecto. Si el archivo no existe, la difusión es todos los clientes.
+// A diferencia de la baja (el cliente pidió no recibir más), estar fuera de la lista es reversible y se puede saltear eligiendo "Todos los clientes".
+function leerDifusion() { try { const x = JSON.parse(fs.readFileSync(DIFUSION, 'utf8')); return x && Array.isArray(x.items) ? x : null; } catch (e) { return null; } }
+function guardarDifusion(x) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(DIFUSION, JSON.stringify(x)); }
 
 function leerBajas() { try { return new Set(JSON.parse(fs.readFileSync(BAJAS, 'utf8')).map(x => String(x).toLowerCase())); } catch (e) { return new Set(); } }
 function guardarBajas(set) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(BAJAS, JSON.stringify([...set].sort())); }
@@ -199,7 +205,10 @@ function registrar(app, { requireAuth, comitentes }) {
       const e = por[m] || (por[m] = { email: m, nombre: c.nombre || '', cuentas: [], managers: new Set(), productores: new Set() });
       e.cuentas.push(c.id); e.managers.add(String(c.managerId)); if (c.productor) e.productores.add(c.productor);
     });
-    return Object.values(por).map(e => ({ email: e.email, nombre: e.nombre, cuentas: e.cuentas, managers: [...e.managers], productores: [...e.productores], valido: mailValido(e.email), baja: bajas.has(e.email) }));
+    const dif = leerDifusion(); const enLista = dif ? new Set(dif.items.map(i => i.email)) : null;
+    const out = Object.values(por).map(e => ({ email: e.email, nombre: e.nombre, cuentas: e.cuentas, managers: [...e.managers], productores: [...e.productores], valido: mailValido(e.email), baja: bajas.has(e.email), enLista: enLista ? enLista.has(e.email) : true }));
+    if (dif) dif.items.forEach(i => { if (!por[i.email]) out.push({ email: i.email, nombre: i.nombre || '', cuentas: i.cuentas || [], managers: [], productores: [], valido: mailValido(i.email), baja: bajas.has(i.email), enLista: true, extra: true }); });
+    return out;
   }
 
   app.get('/api/mails/estado', requireAuth, soloAlyc, async (req, res) => {
@@ -207,7 +216,7 @@ function registrar(app, { requireAuth, comitentes }) {
     res.json({
       ok: true, smtp: smtpListo(c), desde: c.from || null, ia: !!c.ia, masivo: c.masivo, lote: c.lote,
       faltan: [...(smtpListo(c) ? [] : ['MAIL_SMTP_HOST, MAIL_SMTP_USER, MAIL_SMTP_PASS y MAIL_FROM']), ...(c.ia ? [] : ['ANTHROPIC_API_KEY (para redactar con IA)'])],
-      destinatarios: { mails: d.length, validos: d.filter(x => x.valido && !x.baja).length, bajas: d.filter(x => x.baja).length, invalidos: d.filter(x => !x.valido).length },
+      destinatarios: { enLista: d.filter(x => x.enLista && x.valido && !x.baja).length, hayLista: !!leerDifusion(), mails: d.length, validos: d.filter(x => x.valido && !x.baja).length, bajas: d.filter(x => x.baja).length, invalidos: d.filter(x => !x.valido).length },
     });
   });
 
@@ -319,6 +328,8 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     if (!limpiaLinea(asunto) || !String(cuerpo || '').trim()) return res.status(400).json({ ok: false, error: 'Falta el asunto o el texto del mail.' });
     if (Object.values(trabajos).some(t => t.estado === 'enviando')) return res.status(409).json({ ok: false, error: 'Ya hay un envío en curso. Esperá a que termine.' });
     let lista = (await destinatarios()).filter(d => d.valido && !d.baja);
+    // Sin una selección explícita de mails se manda solo a la lista de difusión; con mail.todos, a todos los clientes.
+    if (!(Array.isArray(emails) && emails.length) && !mail.todos) lista = lista.filter(d => d.enLista);
     if (Array.isArray(managers) && managers.length) lista = lista.filter(d => d.managers.some(m => managers.map(String).includes(m)));
     if (Array.isArray(emails) && emails.length) { const set = new Set(emails.map(x => String(x).toLowerCase())); lista = lista.filter(d => set.has(d.email)); }
     if (!lista.length) return res.status(400).json({ ok: false, error: 'No hay destinatarios con esos filtros.' });
@@ -342,6 +353,21 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
       t.estado = 'terminado'; t.fin = new Date().toISOString();
       anotar({ ts: t.fin, tipo: 'fin', id, enviados: t.enviados, fallidos: t.fallidos });
     })().catch(e => { t.estado = 'error'; t.error = String(e.message).slice(0, 200); });
+  });
+
+  // Agregar o sacar un mail de la lista de difusión (no es la baja: no queda marcado como que pidió no recibir más).
+  app.post('/api/mails/difusion', requireAuth, soloAlyc, async (req, res) => {
+    const email = String((req.body || {}).email || '').trim().toLowerCase();
+    if (!mailValido(email)) return res.status(400).json({ ok: false, error: 'Mail inválido.' });
+    const todos = await destinatarios();
+    // Sin archivo todavía: la lista es hoy todos los clientes, y recién ahora empieza a recortarse.
+    const dif = leerDifusion() || { origen: 'todos los clientes', cargado: new Date().toISOString(), items: todos.filter(x => x.valido && !x.baja).map(x => ({ email: x.email, nombre: x.nombre, cuentas: x.cuentas })) };
+    const i = dif.items.findIndex(x => x.email === email);
+    if (req.body.quitar) { if (i >= 0) dif.items.splice(i, 1); }
+    else if (i < 0) { const c = todos.find(x => x.email === email); dif.items.push({ email, nombre: (c && c.nombre) || limpiaLinea(req.body.nombre), cuentas: c ? c.cuentas : [] }); }
+    guardarDifusion(dif);
+    anotar({ ts: new Date().toISOString(), tipo: req.body.quitar ? 'lista-quitar' : 'lista-agregar', por: req.sesion.email, a: email });
+    res.json({ ok: true, enLista: dif.items.length });
   });
 
   // Lista de baja con el nombre del cliente cuando el mail es de un comitente (puede haber mails dados de baja que no son clientes).

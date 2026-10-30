@@ -3,7 +3,7 @@
 const ML = {
   estado: null, dest: null, managers: [], grupos: [],
   sel: new Set(), indiv: new Set(), gsel: new Set(), busca: "", res: [], gnombre: "",
-  asunto: "", titulo: "", segmento: "", cuerpo: "", botonTexto: "", botonUrl: "", instr: "", adj: [], bajas: [], bajaMail: "",
+  asunto: "", titulo: "", segmento: "", cuerpo: "", botonTexto: "", botonUrl: "", instr: "", adj: [], bajas: [], bajaMail: "", base: "lista", listaBusca: "", lres: [], addMail: "", addNombre: "",
   redactando: false, msg: "", msgOk: true, prueba: "", envios: [], confirmando: false, vistaTimer: null, pollTimer: null,
 };
 const ML_SEGMENTOS = ["Empresas", "Financiamiento PyME", "Banca Privada", "Institucionales"];
@@ -24,13 +24,16 @@ const mlAdjuntos = () => ML.adj.map(a => ({ nombre: a.nombre, datos: a.datos }))
 const mlHayFiltro = () => ML.sel.size || ML.indiv.size || ML.gsel.size;
 const mlMailsDeGrupos = () => { const s = new Set(); ML.grupos.filter(g => ML.gsel.has(g.id)).forEach(g => g.emails.forEach(e => s.add(e))); return s; };
 
-// Destinatarios: la unión de los managers, los grupos y los clientes elegidos a mano (nada elegido = todos).
-// Siempre sin los dados de baja ni los mails inválidos.
+// Destinatarios. Sin elegir nada: la lista de difusión (o todos los clientes si se eligió esa opción). Con managers, grupos o
+// clientes elegidos a mano: la unión de lo elegido (los managers se aplican dentro de la base elegida). Siempre sin los dados
+// de baja ni los mails inválidos.
+const mlValidos = () => (ML.dest || []).filter(d => d.valido && !d.baja);
+const mlBaseLista = () => (ML.base === "todos" ? mlValidos() : mlValidos().filter(d => d.enLista));
 function mlLista() {
-  const base = (ML.dest || []).filter(d => d.valido && !d.baja);
+  const base = mlBaseLista();
   if (!mlHayFiltro()) return base;
-  const delGrupo = mlMailsDeGrupos();
-  return base.filter(d => d.managers.some(m => ML.sel.has(m)) || ML.indiv.has(d.email) || delGrupo.has(d.email));
+  const delGrupo = mlMailsDeGrupos(), enBase = new Set(base.map(d => d.email));
+  return mlValidos().filter(d => (enBase.has(d.email) && d.managers.some(m => ML.sel.has(m))) || ML.indiv.has(d.email) || delGrupo.has(d.email));
 }
 
 async function renderMails() {
@@ -65,7 +68,7 @@ function mlHtmlResultados() {
   if (!todos.length) return `<p class="mk-nota" style="margin:8px 0 0">No hay clientes con esa búsqueda.</p>`;
   const todosElegidos = todos.every(d => ML.indiv.has(d.email));
   return `<div class="mk-pills" style="margin:8px 0 0"><button onclick="mlElegirResultados(${todosElegidos ? "false" : "true"})">${todosElegidos ? "Quitar" : "Elegir"} los ${todos.length} resultados</button><span class="mk-nota">${todos.length > 40 ? "Se muestran 40: afinó la búsqueda para ver el resto." : ""}</span></div>
-    <div class="ml-res">${ML.res.map((d, i) => `<label class="ml-fila"><input type="checkbox" ${ML.indiv.has(d.email) ? "checked" : ""} onchange="mlIndiv(${i}, this.checked)"><span class="ml-n">${mlEsc(d.nombre || "(sin nombre)")}</span><span class="mk-nota">${mlEsc(d.email)} · cta ${mlEsc(d.cuentas.slice(0, 3).join(", "))}${d.cuentas.length > 3 ? "…" : ""}</span><button class="ml-baja" title="Sacarlo de la lista de difusión: no recibe más mails" onclick="event.preventDefault(); mlBaja(${i})">Sacar de la lista</button></label>`).join("")}</div>`;
+    <div class="ml-res">${ML.res.map((d, i) => `<label class="ml-fila"><input type="checkbox" ${ML.indiv.has(d.email) ? "checked" : ""} onchange="mlIndiv(${i}, this.checked)"><span class="ml-n">${mlEsc(d.nombre || "(sin nombre)")}</span><span class="mk-nota">${mlEsc(d.email)} · cta ${mlEsc(d.cuentas.slice(0, 3).join(", "))}${d.cuentas.length > 3 ? "…" : ""}</span>${d.enLista ? `<button class="ml-baja" title="Sacarlo de la lista de difusión" onclick="event.preventDefault(); mlListaCambiar(${i}, true)">Sacar de la lista</button>` : `<span class="mk-nota">fuera de la lista</span><button class="ml-baja ok" title="Agregarlo a la lista de difusión" onclick="event.preventDefault(); mlListaCambiar(${i}, false)">Agregar</button>`}</label>`).join("")}</div>`;
 }
 
 function mlPintar() {
@@ -75,6 +78,7 @@ function mlPintar() {
   const puede = e.smtp;
   const cuentas = lista.reduce((a, d) => a + d.cuentas.length, 0);
   const enCurso = ML.envios.find(x => x.estado === "enviando");
+  const nTodos = mlValidos().length, nLista = mlValidos().filter(d => d.enLista).length;
   el.innerHTML = `
     <div class="mk-cab">
       <div><span class="mk-sup">PANEL ALYC</span><h1>Mails a clientes</h1><span class="mk-sub">Redactá con IA, mirá cómo queda, probalo en tu mail y enviá a los clientes de Equanima.</span></div>
@@ -114,8 +118,9 @@ function mlPintar() {
         <section class="mk-card">
           <h3>3 · A QUIÉN</h3>
           <div class="ml-mgrs">
-            <label class="ml-chk"><input type="checkbox" ${mlHayFiltro() ? "" : "checked"} onchange="mlTodos()"> <b>Todos los clientes</b></label>
-            ${ML.managers.map(m => { const n = (ML.dest || []).filter(d => d.valido && !d.baja && d.managers.includes(m.codigo)).length; return `<label class="ml-chk"><input type="checkbox" ${ML.sel.has(m.codigo) ? "checked" : ""} onchange="mlManager('${mlEsc(m.codigo)}', this.checked)"> ${mlEsc(m.nombre)} <span class="mk-nota">${n}</span></label>`; }).join("")}
+            <label class="ml-chk"><input type="radio" name="mlBase" ${ML.base === "lista" ? "checked" : ""} onchange="mlCambiarBase('lista')"> <b>Lista de difusión</b> <span class="mk-nota">${nLista}</span></label>
+            <label class="ml-chk"><input type="radio" name="mlBase" ${ML.base === "todos" ? "checked" : ""} onchange="mlCambiarBase('todos')"> <b>Todos los clientes</b> <span class="mk-nota">${nTodos}</span></label>
+            ${ML.managers.map(m => { const n = mlBaseLista().filter(d => d.managers.includes(m.codigo)).length; return `<label class="ml-chk"><input type="checkbox" ${ML.sel.has(m.codigo) ? "checked" : ""} onchange="mlManager('${mlEsc(m.codigo)}', this.checked)"> ${mlEsc(m.nombre)} <span class="mk-nota">${n}</span></label>`; }).join("")}
           </div>
           ${ML.grupos.length ? `<h4 class="ml-sub">MIS GRUPOS</h4><div class="ml-mgrs">${ML.grupos.map(g => `<label class="ml-chk"><input type="checkbox" ${ML.gsel.has(g.id) ? "checked" : ""} onchange="mlGrupo('${mlEsc(g.id)}', this.checked)"> ${mlEsc(g.nombre)} <span class="mk-nota">${g.emails.length}</span><button class="ml-x" title="Borrar el grupo" onclick="event.preventDefault(); mlBorrarGrupo('${mlEsc(g.id)}')">×</button></label>`).join("")}</div>` : ""}
           <h4 class="ml-sub">BUSCAR CLIENTES</h4>
@@ -129,11 +134,22 @@ function mlPintar() {
           </div>` : ""}
         </section>
         <section class="mk-card">
-          <h3>LISTA DE BAJA <span class="mk-nota">· ${ML.bajas.length} ${ML.bajas.length === 1 ? "persona" : "personas"} fuera de la difusión</span></h3>
-          <p class="mk-nota" style="margin:0 0 10px">Quien está acá no recibe ningún mail, aunque esté en un manager o en un grupo. Para sacar a un cliente, buscalo arriba y tocá "Sacar de la lista". Si alguien responde BAJA a un mail, cargalo acá.</p>
+          <h3>LISTA DE DIFUSIÓN <span class="mk-nota">· ${nLista} ${nLista === 1 ? "mail" : "mails"}${e.destinatarios.hayLista ? "" : " (todavía no hay una lista cargada: son todos los clientes)"}</span></h3>
+          <p class="mk-nota" style="margin:0 0 10px">Es a quiénes se manda por defecto. Buscá por nombre, mail o número de cuenta para sacar a alguien. Sacarlo de acá no es una baja: sigue estando en "Todos los clientes" y lo podés volver a agregar.</p>
+          <input id="mlListaBusca" type="search" style="width:100%" placeholder="Buscar en la lista por nombre, mail o cuenta" value="${mlEsc(ML.listaBusca)}" oninput="mlListaBuscar(this.value)" autocomplete="off">
+          <div id="mlListaRes">${mlHtmlLista()}</div>
+          <div class="mk-pills" style="margin:12px 0 0">
+            <input id="mlAddMail" type="email" placeholder="Agregar un mail a la lista" value="${mlEsc(ML.addMail)}" oninput="ML.addMail=this.value" onkeydown="if(event.key==='Enter')mlListaAgregarMail()" style="min-width:230px">
+            <input id="mlAddNombre" type="text" placeholder="Nombre (opcional)" value="${mlEsc(ML.addNombre)}" oninput="ML.addNombre=this.value" onkeydown="if(event.key==='Enter')mlListaAgregarMail()" style="min-width:170px">
+            <button onclick="mlListaAgregarMail()">Agregar</button>
+          </div>
+        </section>
+        <section class="mk-card">
+          <h3>LISTA DE BAJA <span class="mk-nota">· ${ML.bajas.length} ${ML.bajas.length === 1 ? "persona" : "personas"} dadas de baja</span></h3>
+          <p class="mk-nota" style="margin:0 0 10px">Quien está acá pidió no recibir más mails y no recibe ninguno, aunque esté en un manager, un grupo o la lista de difusión. Cargalo acá cuando alguien responda BAJA a un mail. Para solo sacar a alguien de la difusión, usá la lista de arriba.</p>
           <div class="mk-pills" style="margin:0 0 10px">
             <input id="mlBajaMail" type="email" placeholder="Mail a dar de baja" value="${mlEsc(ML.bajaMail)}" oninput="ML.bajaMail=this.value" onkeydown="if(event.key==='Enter')mlBajaManual()" style="min-width:250px">
-            <button onclick="mlBajaManual()">Sacar de la lista</button>
+            <button onclick="mlBajaManual()">Dar de baja</button>
           </div>
           ${ML.bajas.length ? `<div class="ml-res">${ML.bajas.map((b, i) => `<div class="ml-fila"><span class="ml-n">${mlEsc(b.nombre || "(no es cliente)")}</span><span class="mk-nota">${mlEsc(b.email)}</span><button class="ml-baja" onclick="mlReactivar(${i})">Volver a incluir</button></div>`).join("")}</div>` : `<p class="mk-nota" style="margin:0">Nadie dado de baja por ahora.</p>`}
         </section>
@@ -204,20 +220,53 @@ async function mlCambiarBaja(email, quitar) {
   ML.bajas.sort((a, b) => a.email.localeCompare(b.email));
   ML.estado.destinatarios.bajas = (ML.dest || []).filter(x => x.baja).length;
 }
-async function mlBaja(i) {
-  const d = ML.res[i]; if (!d) return;
-  if (!confirm(`¿Sacar a ${d.nombre || d.email} (${d.email}) de la lista de difusión? No va a recibir más mails de Equanima desde esta página. Después lo podés volver a incluir.`)) return;
-  try { await mlCambiarBaja(d.email, false); ML.msg = `${d.email} fuera de la lista de difusión.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
+// Lista de difusión: agregar o sacar un mail (reversible; no es la baja).
+async function mlListaSet(email, nombre, quitar) {
+  const j = await mlApi("difusion", { email, nombre, quitar: !!quitar });
+  if (!j.ok) throw new Error(j.error || "No se pudo actualizar la lista de difusión");
+  const x = (ML.dest || []).find(y => y.email === email);
+  if (quitar) { if (x) { x.enLista = false; if (x.extra) ML.dest = ML.dest.filter(y => y !== x); } ML.indiv.delete(email); }
+  else if (x) x.enLista = true;
+  else ML.dest.push({ email, nombre: nombre || "", cuentas: [], managers: [], productores: [], valido: true, baja: false, enLista: true, extra: true });
+  ML.estado.destinatarios.hayLista = true;
+}
+async function mlListaCambiar(i, quitar) {
+  const x = ML.res[i]; if (!x) return;
+  if (quitar && !confirm(`¿Sacar a ${x.nombre || x.email} (${x.email}) de la lista de difusión? No se le manda más por defecto. Después lo podés volver a agregar.`)) return;
+  try { await mlListaSet(x.email, x.nombre, quitar); ML.msg = quitar ? `${x.email} fuera de la lista de difusión.` : `${x.email} agregado a la lista de difusión.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
   mlPintar();
 }
+async function mlListaQuitar(i) {
+  const x = ML.lres[i]; if (!x) return;
+  if (!confirm(`¿Sacar a ${x.nombre || x.email} (${x.email}) de la lista de difusión? No se le manda más por defecto. Después lo podés volver a agregar.`)) return;
+  try { await mlListaSet(x.email, x.nombre, true); ML.msg = `${x.email} fuera de la lista de difusión.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
+  mlPintar();
+}
+async function mlListaAgregarMail() {
+  const email = ML.addMail.trim().toLowerCase(); if (!email) return;
+  try { await mlListaSet(email, ML.addNombre.trim(), false); ML.addMail = ""; ML.addNombre = ""; ML.msg = `${email} agregado a la lista de difusión.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
+  mlPintar();
+}
+// Los que están en la lista, filtrados por nombre, mail o cuenta (solo se repinta este bloque para no perder el foco).
+function mlHtmlLista() {
+  const partes = mlNorm(ML.listaBusca).trim().split(/\s+/).filter(Boolean);
+  const todos = mlValidos().filter(d => d.enLista).filter(d => { const p = mlNorm(d.nombre + " " + d.email + " " + d.cuentas.join(" ")); return partes.every(w => p.includes(w)); })
+    .sort((p, q) => (p.nombre || p.email).localeCompare(q.nombre || q.email));
+  ML.lres = todos.slice(0, 80);
+  if (!todos.length) return `<p class="mk-nota" style="margin:8px 0 0">${partes.length ? "Nadie en la lista coincide con esa búsqueda." : "La lista está vacía."}</p>`;
+  return `<div class="ml-res">${ML.lres.map((x, i) => `<div class="ml-fila"><span class="ml-n">${mlEsc(x.nombre || "(sin nombre)")}</span><span class="mk-nota">${mlEsc(x.email)}${x.cuentas.length ? " · cta " + mlEsc(x.cuentas.slice(0, 3).join(", ")) + (x.cuentas.length > 3 ? "…" : "") : ""}</span><button class="ml-baja" onclick="mlListaQuitar(${i})">Sacar</button></div>`).join("")}</div>${todos.length > 80 ? `<p class="mk-nota" style="margin:6px 0 0">Se muestran 80 de ${todos.length}: buscá por nombre para ver el resto.</p>` : ""}`;
+}
+function mlListaBuscar(v) { ML.listaBusca = v; const r = document.getElementById("mlListaRes"); if (r) r.innerHTML = mlHtmlLista(); }
+function mlCambiarBase(b) { ML.base = b; mlPintar(); }
+
 async function mlBajaManual() {
   const email = ML.bajaMail.trim().toLowerCase(); if (!email) return;
-  try { await mlCambiarBaja(email, false); ML.bajaMail = ""; ML.msg = `${email} fuera de la lista de difusión.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
+  try { await mlCambiarBaja(email, false); ML.bajaMail = ""; ML.msg = `${email} dado de baja: no recibe ningún mail.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
   mlPintar();
 }
 async function mlReactivar(i) {
   const b = ML.bajas[i]; if (!b) return;
-  try { await mlCambiarBaja(b.email, true); ML.msg = `${b.email} vuelve a estar en la difusión.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
+  try { await mlCambiarBaja(b.email, true); ML.msg = `${b.email} ya no está dado de baja.`; ML.msgOk = true; } catch (e) { ML.msg = e.message; ML.msgOk = false; }
   mlPintar();
 }
 
@@ -283,7 +332,7 @@ async function mlEnviar() {
   const n = (document.getElementById("mlConfirmar") || {}).value;
   try {
     // Se manda la lista ya resuelta (managers, grupos y elegidos a mano), el servidor la vuelve a filtrar por bajas y validez.
-    const j = await mlApi("enviar", { ...mlMail(), adjuntos: mlAdjuntos(), emails: mlHayFiltro() ? mlLista().map(d => d.email) : undefined, confirmar: Number(n) });
+    const j = await mlApi("enviar", { ...mlMail(), adjuntos: mlAdjuntos(), emails: mlLista().map(d => d.email), confirmar: Number(n) });
     if (j.ok) { ML.msg = `Envío iniciado a ${j.total} mails. Sale por tandas: podés seguir el avance abajo.`; ML.msgOk = true; ML.confirmando = false; mlEnvios(); }
     else { ML.msg = j.error; ML.msgOk = false; }
   } catch (e) { ML.msg = "No se pudo iniciar el envío: " + e.message; ML.msgOk = false; }
