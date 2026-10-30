@@ -205,7 +205,21 @@ function registrar(app, { requireAuth, comitentes }) {
       const e = por[m] || (por[m] = { email: m, nombre: c.nombre || '', cuentas: [], managers: new Set(), productores: new Set() });
       e.cuentas.push(c.id); e.managers.add(String(c.managerId)); if (c.productor) e.productores.add(c.productor);
     });
-    const dif = leerDifusion(); const enLista = dif ? new Set(dif.items.map(i => i.email)) : null;
+    const dif = leerDifusion();
+    // Clientes nuevos: el archivo guarda en `vistos` todos los mails de clientes que ya conocía. Un mail de Gallo que no está ahí es de un
+    // cliente nuevo y entra solo a la lista de difusión (salvo que esté dado de baja). Quien se saque a mano de la lista no vuelve a entrar,
+    // porque ya figura en `vistos`.
+    if (dif && Array.isArray(dif.vistos)) {
+      const vistos = new Set(dif.vistos), enDif = new Set(dif.items.map(i => i.email)); const nuevos = [];
+      Object.values(por).forEach(e => {
+        if (vistos.has(e.email)) return;
+        vistos.add(e.email);
+        if (mailValido(e.email) && !bajas.has(e.email) && !enDif.has(e.email)) { dif.items.push({ email: e.email, nombre: e.nombre, cuentas: e.cuentas, auto: new Date().toISOString() }); nuevos.push(e.email); }
+        else nuevos.push(e.email + ' (no entra: ' + (bajas.has(e.email) ? 'baja' : mailValido(e.email) ? 'ya estaba' : 'mail inválido') + ')');
+      });
+      if (nuevos.length) { dif.vistos = [...vistos]; guardarDifusion(dif); anotar({ ts: new Date().toISOString(), tipo: 'lista-clientes-nuevos', mails: nuevos }); }
+    }
+    const enLista = dif ? new Set(dif.items.map(i => i.email)) : null;
     const out = Object.values(por).map(e => ({ email: e.email, nombre: e.nombre, cuentas: e.cuentas, managers: [...e.managers], productores: [...e.productores], valido: mailValido(e.email), baja: bajas.has(e.email), enLista: enLista ? enLista.has(e.email) : true }));
     if (dif) dif.items.forEach(i => { if (!por[i.email]) out.push({ email: i.email, nombre: i.nombre || '', cuentas: i.cuentas || [], managers: [], productores: [], valido: mailValido(i.email), baja: bajas.has(i.email), enLista: true, extra: true }); });
     return out;

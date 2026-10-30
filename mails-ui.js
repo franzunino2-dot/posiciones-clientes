@@ -135,7 +135,7 @@ function mlPintar() {
         </section>
         <section class="mk-card">
           <h3>LISTA DE DIFUSIÓN <span class="mk-nota">· ${nLista} ${nLista === 1 ? "mail" : "mails"}${e.destinatarios.hayLista ? "" : " (todavía no hay una lista cargada: son todos los clientes)"}</span></h3>
-          <p class="mk-nota" style="margin:0 0 10px">Es a quiénes se manda por defecto. Buscá por nombre, mail o número de cuenta para sacar a alguien. Sacarlo de acá no es una baja: sigue estando en "Todos los clientes" y lo podés volver a agregar.</p>
+          <p class="mk-nota" style="margin:0 0 10px">Es a quiénes se manda por defecto. Los clientes nuevos que aparezcan en Gallo entran solos a la lista (salvo que estén dados de baja). Buscá por nombre, mail o número de cuenta para sacar a alguien. Sacarlo de acá no es una baja: sigue estando en "Todos los clientes" y lo podés volver a agregar.</p>
           <input id="mlListaBusca" type="search" style="width:100%" placeholder="Buscar en la lista por nombre, mail o cuenta" value="${mlEsc(ML.listaBusca)}" oninput="mlListaBuscar(this.value)" autocomplete="off">
           <div id="mlListaRes">${mlHtmlLista()}</div>
           <div class="mk-pills" style="margin:12px 0 0">
