@@ -386,7 +386,7 @@ function renderPosiciones(cli) {
 
     <div class="panel">
       <h3>Actuales</h3>
-      <p class="muted">Valor, costo y P&L latente de posiciones abiertas.</p>
+      <p class="muted">Valor, costo y P&L latente de posiciones abiertas. El costo promedio es el ponderado de las compras (una venta parcial no lo cambia; su resultado va aparte). Con asterisco (*): costo informado por Gallo, porque el historial no tiene compras que coincidan.</p>
       <div class="table-wrap" id="tablaActuales"></div>
     </div>
 
@@ -462,7 +462,7 @@ function renderActuales(cli, key, simbolo) {
         <td>${simbolo} ${fmtMoney(importe)}</td>
         <td>${esAdmin() ? `<input type="number" value="${pos.c}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'c',this.value)">` : fmtMoney(pos.c, 0)}</td>
         <td>${esAdmin() ? `<input type="number" value="${pos.p}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'p',this.value)">` : fmtMoney(pos.p)}</td>
-        <td>${esAdmin() ? `<input type="number" value="${pos.co}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'co',this.value)">` : fmtMoney(pos.co)}</td>
+        <td>${esAdmin() ? `<input type="number" value="${pos.co}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'co',this.value)">` : fmtMoney(pos.co) + (pos.co > 0 && !pos.costoDeCompras ? ` <span class="muted" title="Costo informado por Gallo: el historial no tiene compras que coincidan con esta tenencia.">*</span>` : "")}</td>
         <td class="${resultados < 0 ? "neg" : "pos"}">${simbolo} ${fmtMoney(resultados)}</td>
         <td class="muted">-</td>
         <td>${tipo}</td>

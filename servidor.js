@@ -235,14 +235,14 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
     // 0,01 = bonos/ONs/letras (precio cada 100 VN); 0,001 = fondos comunes (precio cada 1.000 cuotapartes); 1 = el resto.
     const razon = bruto ? a.importe / bruto : 1;
     const factorUnidad = Math.abs(razon - 0.01) < 0.001 ? 0.01 : Math.abs(razon - 0.001) < 0.0001 ? 0.001 : 1;
-    // Gallo tarda en informar el costo de una compra reciente (o no lo informa si la posición ingresó sin costo): si
-    // es cero o negativo se usa el promedio de las compras del historial, siempre que la cantidad coincida con la de hoy.
+    // Precio promedio de compra: lo calculamos nosotros con el promedio ponderado de las operaciones del historial
+    // (importar.js). Cada compra lo promedia; una venta parcial saca unidades al promedio vigente y NO lo cambia, y la
+    // ganancia o pérdida de esa venta queda aparte como resultado realizado. Gallo calcula distinto, así que su costo
+    // (a.costo) solo se usa de respaldo cuando no hay historial que coincida con la cantidad que hay hoy.
     let co = a.costo, costoDeCompras = false;
-    if (!(co > 0)) {
-      const c = costosCuenta[a.ticker], usd = /usd/i.test(a.tipoActivo || '');
-      const m = c && (usd ? c.USD : c.ARS);
-      if (m && Math.abs(m.q - a.cantidad) <= Math.max(1, Math.abs(a.cantidad) * 0.005)) { co = m.u / factorUnidad; costoDeCompras = true; }
-    }
+    const c = costosCuenta[a.ticker], usd = /usd/i.test(a.tipoActivo || '');
+    const m = c && (usd ? c.USD : c.ARS);
+    if (m && Math.abs(m.q - a.cantidad) <= Math.max(1, Math.abs(a.cantidad) * 0.005)) { co = m.u / factorUnidad; costoDeCompras = true; }
     return { t: a.ticker, n: a.especie, c: a.cantidad, p: a.precio, co, pa: a.precio, factorUnidad, ...(costoDeCompras ? { costoDeCompras: true, costoMoneda: /usd/i.test(a.tipoActivo || '') ? 'USD' : 'ARS' } : {}) };
   };
   const activos = p.activos || [];

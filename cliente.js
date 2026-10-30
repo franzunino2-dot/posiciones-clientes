@@ -414,7 +414,7 @@ function cvPortafolio(cli) {
       <td class="n">${p.mon === "USD" ? "USD " : "$ "}${fmtMoney(p.p, 2)}</td>
       <td>${esc(p.clase)}</td>
       <td class="n">${fmtMoney(p.c, 0)}</td>
-      <td class="n">${p.sinCosto ? "—" : (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.co, 2)}</td>
+      <td class="n">${p.sinCosto ? "—" : (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.co, 2) + (p.costoDeCompras ? "" : ` <span class="cv-sub" style="display:inline" title="Costo informado por Gallo: no hay compras en el historial que coincidan con esta tenencia.">*</span>`)}</td>
       <td class="n">${p.sinCosto ? "—" : fmtMon(cli, p.costoARS)}</td>
       <td class="n"><b>${fmtMon(cli, p.valorARS)}</b></td>
       <td class="n ${p.pnlARS < 0 ? "cv-rojo" : "cv-verde"}">${p.sinCosto ? "—" : (p.pnlARS > 0 ? "+" : "") + fmtMon(cli, p.pnlARS)}<span class="cv-sub">${p.sinCosto ? "sin costo" : (p.varPct > 0 ? "+" : "") + fmtPct(p.varPct)}</span></td>
@@ -446,7 +446,7 @@ function cvPortafolio(cli) {
         <thead><tr><th>Ticker</th><th>Estado</th><th class="n">Precio actual</th><th>Clase</th><th class="n">Cantidad</th><th class="n">Precio prom. compra</th><th class="n">Costo base</th><th class="n">Valor de mercado</th><th class="n">P&amp;L no realizado</th></tr></thead>
         <tbody>${filas || `<tr><td colspan="9" class="cv-vacio">Sin posiciones.</td></tr>`}${filaSaldo("Saldo en pesos", sPesos)}${filaSaldoUsd(sd.tieneCable ? "Saldo en dólares MEP" : "Saldo en dólares", sd.mep, sd.mepARS)}${sd.tieneCable ? filaSaldoUsd("Saldo en dólares cable", sd.cable, sd.cableARS) : ""}</tbody>
       </table></div>
-      <p class="cv-nota">P&amp;L no realizado = precio actual contra el costo promedio. El precio promedio de compra es el costo promedio ponderado por unidad. El precio de cada activo está en su moneda de cotización; los importes se muestran en la moneda elegida arriba.${pos.some(p => p.sinCosto) ? " Las posiciones que ingresaron a la cuenta sin costo informado no entran en el rendimiento." : ""}</p>`)}
+      <p class="cv-nota">P&amp;L no realizado = precio actual contra el costo promedio. El precio promedio de compra es el costo promedio ponderado por unidad: cada compra lo promedia y una venta parcial no lo cambia (su ganancia o pérdida va aparte, en Realizado).${pos.some(p => !p.sinCosto && !p.costoDeCompras) ? " Con asterisco (*): costo informado por Gallo, porque en el historial no hay compras que coincidan con la tenencia." : ""} El precio de cada activo está en su moneda de cotización; los importes se muestran en la moneda elegida arriba.${pos.some(p => p.sinCosto) ? " Las posiciones que ingresaron a la cuenta sin costo informado no entran en el rendimiento." : ""}</p>`)}
     ${cvTarjeta("Composición", `
       <div class="cv-donut-wrap">
         <div class="cv-donut" style="background:conic-gradient(${gradiente})"><div><span class="cv-sub">Total</span><b>${fmtMon(cli, total)}</b></div></div>
