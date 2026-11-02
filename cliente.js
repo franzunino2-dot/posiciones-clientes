@@ -412,7 +412,7 @@ function cvPortafolio(cli) {
   let acum = 0;
   const gradiente = total > 0 ? trozos.map(t => { const ini = acum / total * 100; acum += t.ars; return `${t.color} ${ini}% ${acum / total * 100}%`; }).join(",") : "#e5e9f0 0 100%";
 
-  const filas = pos.map(p => `
+  const fila = p => `
     <tr>
       <td><b>${esc(tickerMoneda(p))}</b><span class="cv-sub">${esc(titulo(p.n))}</span></td>
       <td><span class="cv-pill claro">Abierto</span></td>
@@ -423,10 +423,30 @@ function cvPortafolio(cli) {
       <td class="n">${p.sinCosto ? "—" : mnPos(p, p.costoN)}</td>
       <td class="n"><b>${mnPos(p, p.valorN)}</b></td>
       <td class="n ${p.pnlN < 0 ? "cv-rojo" : "cv-verde"}">${p.sinCosto ? "—" : (p.pnlN > 0 ? "+" : "") + mnPos(p, p.pnlN)}<span class="cv-sub">${p.sinCosto ? "sin costo" : (p.varPct > 0 ? "+" : "") + fmtPct(p.varPct)}</span></td>
-    </tr>`).join("");
+    </tr>`;
   // Saldo en dólares: se muestra en dólares (lo que realmente es), con el equivalente en pesos al lado.
   const filaSaldoUsd = (nombre, usd, ars) => `<tr class="cv-saldo-fila"><td colspan="7"><b>${nombre}</b></td><td class="n ${usd < 0 ? "cv-rojo" : ""}"><b>${usdTxt(usd)}</b><span class="cv-sub">≈ ${ars < 0 ? "-" : ""}$ ${fmtMoney(Math.abs(ars), 0)}</span></td><td></td></tr>`;
-  const filaSaldo = (nombre, ars) => `<tr class="cv-saldo-fila"><td colspan="7"><b>${nombre}</b></td><td class="n ${ars < 0 ? "cv-rojo" : ""}"><b>${fmtMon(cli, ars)}</b></td><td></td></tr>`;
+  const filaSaldo = (nombre, ars) => `<tr class="cv-saldo-fila"><td colspan="7"><b>${nombre}</b></td><td class="n ${ars < 0 ? "cv-rojo" : ""}"><b>${ars < 0 ? "-" : ""}$ ${fmtMoney(Math.abs(ars), 0)}</b></td><td></td></tr>`;
+
+  // Posiciones separadas por la moneda en la que están: pesos, dólar MEP y dólar cable. Cada sección lleva sus filas, el subtotal de
+  // posiciones en esa moneda (sin pasar por tipo de cambio) y el saldo de la cuenta de esa moneda.
+  const hayCable = sd.tieneCable || pos.some(p => p.mon === "USD" && p.cable);
+  const secciones = [
+    { nombre: "Pesos", mon: "ARS", sel: p => p.mon !== "USD", saldo: sPesos, fila: () => filaSaldo("Saldo en pesos", sPesos) },
+    { nombre: hayCable ? "Dólar MEP" : "Dólares", mon: "USD", sel: p => p.mon === "USD" && !p.cable, saldo: sd.mep, fila: () => filaSaldoUsd(hayCable ? "Saldo en dólares MEP" : "Saldo en dólares", sd.mep, sd.mepARS) },
+    ...(hayCable ? [{ nombre: "Dólar cable", mon: "USD", sel: p => p.mon === "USD" && p.cable, saldo: sd.tieneCable ? sd.cable : 0, fila: () => (sd.tieneCable ? filaSaldoUsd("Saldo en dólares cable", sd.cable, sd.cableARS) : "") }] : []),
+  ];
+  const seccion = s => {
+    const items = pos.filter(s.sel);
+    if (!items.length && !s.saldo) return "";
+    const sum = k => items.reduce((a, p) => a + (p[k] || 0), 0), mn = v => (v < 0 ? "-" : "") + (s.mon === "USD" ? "USD " : "$ ") + fmtMoney(Math.abs(v), s.mon === "USD" ? 2 : 0);
+    const costoS = sum("costoN"), valorS = sum("valorN"), pnlS = sum("pnlN");
+    return `<tr class="cv-grupo-fila"><td colspan="9">${s.nombre} <span class="cv-sub" style="display:inline;font-weight:400">· ${items.length} ${items.length === 1 ? "posición" : "posiciones"}</span></td></tr>`
+      + items.map(fila).join("")
+      + (items.length ? `<tr class="cv-sub-fila"><td colspan="6">Subtotal posiciones en ${s.mon === "USD" ? "dólares" : "pesos"}${s.mon === "USD" && hayCable ? (s.nombre === "Dólar cable" ? " (cable)" : " (MEP)") : ""}</td><td class="n">${mn(costoS)}</td><td class="n"><b>${mn(valorS)}</b></td><td class="n ${pnlS < 0 ? "cv-rojo" : "cv-verde"}">${(pnlS > 0 ? "+" : "") + mn(pnlS)}</td></tr>` : "")
+      + s.fila();
+  };
+  const cuerpoPosiciones = secciones.map(seccion).join("");
 
   return `
     <div class="cv-grid cv-grid3">
@@ -449,7 +469,7 @@ function cvPortafolio(cli) {
     ${cvTarjeta("Posiciones", `
       <div class="cv-tabla"><table>
         <thead><tr><th>Ticker</th><th>Estado</th><th class="n">Precio actual</th><th>Clase</th><th class="n">Cantidad</th><th class="n">Precio prom. compra</th><th class="n">Costo base</th><th class="n">Valor de mercado</th><th class="n">P&amp;L no realizado</th></tr></thead>
-        <tbody>${filas || `<tr><td colspan="9" class="cv-vacio">Sin posiciones.</td></tr>`}${filaSaldo("Saldo en pesos", sPesos)}${filaSaldoUsd(sd.tieneCable ? "Saldo en dólares MEP" : "Saldo en dólares", sd.mep, sd.mepARS)}${sd.tieneCable ? filaSaldoUsd("Saldo en dólares cable", sd.cable, sd.cableARS) : ""}</tbody>
+        <tbody>${cuerpoPosiciones || `<tr><td colspan="9" class="cv-vacio">Sin posiciones.</td></tr>`}</tbody>
       </table></div>
       <p class="cv-nota">P&amp;L no realizado = precio actual contra el costo promedio. El precio promedio de compra es el costo promedio ponderado por unidad: cada compra lo promedia y una venta parcial no lo cambia (su ganancia o pérdida va aparte, en Realizado).${pos.some(p => !p.sinCosto && !p.costoDeCompras) ? " Con asterisco (*): costo informado por Gallo, porque en el historial no hay compras que coincidan con la tenencia." : ""} Cada posición se muestra en su propia moneda, sin pasar por tipo de cambio: la letra del ticker dice en cuál está (O pesos, D dólar MEP, C dólar cable). Los totales de arriba sí usan la moneda elegida.${pos.some(p => p.sinCosto) ? " Las posiciones que ingresaron a la cuenta sin costo informado no entran en el rendimiento." : ""}</p>`)}
     ${cvTarjeta("Composición", `

@@ -169,16 +169,31 @@ function valorPropio(p) { return (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.
 
 function marcaCostoGallo(p) { return p.costoDeCompras ? "" : ` <span class="muted" title="Costo informado por Gallo: el historial de operaciones no tiene compras que coincidan con esta tenencia, así que no se pudo calcular el promedio propio.">*</span>`; }
 
+// Posiciones separadas por la moneda en la que están (pesos, dólar MEP, dólar cable), cada sección con su subtotal en esa moneda.
+const SECCIONES_MONEDA = [
+  { nombre: "Pesos", mon: "ARS", sel: p => p.mon !== "USD" },
+  { nombre: "Dólar MEP", mon: "USD", sel: p => p.mon === "USD" && !p.cable },
+  { nombre: "Dólar cable", mon: "USD", sel: p => p.mon === "USD" && !!p.cable },
+];
+
 function tablaTenencias(f) {
   const tot = f.pos.reduce((s, p) => s + p.ars, 0) || 1;
-  return `<div class="table-wrap"><table>
-    <thead><tr><th>Activo</th><th>Cantidad</th><th>Precio</th><th>Precio de compra</th><th>Valor</th><th>% de tenencias</th><th>Resultado</th></tr></thead>
-    <tbody>${f.pos.map(p => `<tr class="clic" onclick="inicioTicker('${esc(p.t)}')">
+  const fila = p => `<tr class="clic" onclick="inicioTicker('${esc(p.t)}')">
       <td><b>${esc(tickerMoneda(p))}</b><br><span class="muted" style="font-size:11px">${esc(titulo(p.n))}</span></td>
       <td>${fmtMoney(p.c, 0)}</td><td>${p.mon === "USD" ? "USD " : "$ "}${fmtMoney(p.p, 2)}</td>
       <td>${p.co > 0 ? (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.co, 2) + marcaCostoGallo(p) : `<span class="muted" title="Ingresó a la cuenta sin costo informado">sin costo</span>`}</td>
       <td><b>${valorPropio(p)}</b></td><td>${fmtPct(p.ars / tot * 100)}</td>
-      <td class="${p.co ? claseRes(p.varPct) : ""}">${p.co ? (p.varPct > 0 ? "+" : "") + fmtPct(p.varPct) : "—"}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">Sin posiciones abiertas.</td></tr>`}</tbody>
+      <td class="${p.co ? claseRes(p.varPct) : ""}">${p.co ? (p.varPct > 0 ? "+" : "") + fmtPct(p.varPct) : "—"}</td></tr>`;
+  const seccion = s => {
+    const items = f.pos.filter(s.sel); if (!items.length) return "";
+    const valor = items.reduce((a, p) => a + p.importe, 0), pct = items.reduce((a, p) => a + p.ars, 0) / tot * 100;
+    return `<tr class="tn-grupo"><td colspan="7">${s.nombre} <span class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">· ${items.length} ${items.length === 1 ? "posición" : "posiciones"}</span></td></tr>`
+      + items.map(fila).join("")
+      + `<tr class="tn-sub"><td colspan="4">Subtotal en ${s.mon === "USD" ? "dólares" : "pesos"}</td><td><b>${(s.mon === "USD" ? "USD " : "$ ") + fmtMoney(valor, s.mon === "USD" ? 2 : 0)}</b></td><td>${fmtPct(pct)}</td><td></td></tr>`;
+  };
+  return `<div class="table-wrap"><table>
+    <thead><tr><th>Activo</th><th>Cantidad</th><th>Precio</th><th>Precio de compra</th><th>Valor</th><th>% de tenencias</th><th>Resultado</th></tr></thead>
+    <tbody>${SECCIONES_MONEDA.map(seccion).join("") || `<tr><td colspan="7" class="muted">Sin posiciones abiertas.</td></tr>`}</tbody>
   </table></div>`;
 }
 

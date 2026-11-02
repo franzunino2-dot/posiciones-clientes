@@ -473,6 +473,8 @@
   #clienteApp tbody td { padding: 12px 10px; border-bottom: 1px solid #e6ecf0; vertical-align: middle; }
   #clienteApp td.n, #clienteApp th.n { text-align: right; white-space: nowrap; }
   #clienteApp tr.cv-saldo-fila td { background: #f4f7f9; }
+  #clienteApp tr.cv-grupo-fila td { background: #dde8ee; color: var(--ink); font-weight: 600; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; padding: 9px 8px; border-bottom: 1px solid #c9d8e0; }
+  #clienteApp tr.cv-sub-fila td { background: #f4f7f9; font-weight: 600; border-bottom: 1px solid #d8e2e8; }
   .cv-donut-wrap { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
   .cv-donut { width: 190px; height: 190px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; }
   .cv-donut > div { width: 120px; height: 120px; border-radius: 50%; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
@@ -613,6 +615,9 @@
   .ml-mgrs { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 14px; }
   .ml-chk { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
   .ml-chk input { width: auto; padding: 0; }
+  /* Tenencias del manager separadas por moneda */
+  tr.tn-grupo td { background: #0e3852; color: #b3dceb; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; padding: 8px 10px; }
+  tr.tn-sub td { background: rgba(255,255,255,.04); font-weight: 600; border-top: 1px solid var(--border); }
   .ml-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
   @media (max-width: 700px) { .ml-dos { grid-template-columns: 1fr; } }
   .ml-dos input, .ml-dos select { width: 100%; min-width: 0; background: var(--bg-card2); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); padding: 9px 12px; font: inherit; font-size: 14px; }

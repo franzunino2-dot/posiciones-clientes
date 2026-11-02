@@ -461,7 +461,7 @@ function renderActuales(cli, key, simbolo) {
     return;
   }
   let totalImporte = 0, totalResultados = 0;
-  const filasHtml = filas.map((pos, i) => {
+  const filaHtml = (pos, i) => {
     const { importe, resultados } = calcPosicion(pos);
     totalImporte += importe; totalResultados += resultados;
     const esBono = pos.factorUnidad !== undefined ? pos.factorUnidad === 0.01 : BONOS.includes(pos.t);
@@ -480,6 +480,18 @@ function renderActuales(cli, key, simbolo) {
         <td>${esAdmin() ? `<button onclick="borrarPosicion('${cli.id}','${key}',${i})">✕</button>` : ""}</td>
       </tr>
     `;
+  };
+  // En dólares las posiciones se separan en dólar MEP y dólar cable, cada una con su subtotal (se conserva el índice de cada fila
+  // porque el admin edita por posición).
+  const grupos = key === "detalleDolares" ? [["Dólar MEP", p => !p.cable], ["Dólar cable", p => !!p.cable]] : [["", () => true]];
+  const filasHtml = grupos.map(([nombre, sel]) => {
+    const idx = filas.map((p, i) => i).filter(i => sel(filas[i]));
+    if (!idx.length) return "";
+    const sub = idx.reduce((a, i) => { const c = calcPosicion(filas[i]); return { v: a.v + c.importe, r: a.r + c.resultados }; }, { v: 0, r: 0 });
+    const cuerpo = idx.map(i => filaHtml(filas[i], i)).join("");
+    if (grupos.length === 1 || (grupos.every(g => filas.some(g[1])) === false)) return cuerpo;
+    return `<tr class="tn-grupo"><td colspan="10">${nombre} · ${idx.length} ${idx.length === 1 ? "posición" : "posiciones"}</td></tr>${cuerpo}
+      <tr class="tn-sub"><td>Subtotal ${nombre}</td><td>${simbolo} ${fmtMoney(sub.v)}</td><td></td><td></td><td></td><td class="${sub.r < 0 ? "neg" : "pos"}">${simbolo} ${fmtMoney(sub.r)}</td><td></td><td></td><td></td><td></td></tr>`;
   }).join("");
   el.innerHTML = `
     <table>
