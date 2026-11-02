@@ -431,7 +431,7 @@
   .cv-vivo { font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
   #clienteApp .cv-act { font-size: 18px; color: var(--deep-hover) !important; padding: 2px 6px !important; }
   .cv-salir { font-size: 13px; color: var(--ink-muted) !important; }
-  .cv-main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 20px; }
+  .cv-main { max-width: 1440px; margin: 0 auto; padding: 28px 24px 20px; }
   .cv-hola { font-family: var(--serif); font-size: 34px; margin-bottom: 16px; }
   .cv-resumen { background: #fff; border: 1px solid var(--line-light); border-radius: var(--r); padding: 26px 30px; display: flex; gap: 60px; flex-wrap: wrap; margin-bottom: 18px; }
   .cv-etq { font-size: 13px; color: var(--ink-soft); }
@@ -466,6 +466,10 @@
   .cv-tabla { overflow-x: auto; }
   #clienteApp table { width: 100%; border-collapse: collapse; font-size: 14px; }
   #clienteApp thead th { background: none; color: var(--ink-soft); font-weight: 500; font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line-light); text-align: left; }
+  /* Tablas de posiciones: un poco más compactas para que entren todas las columnas sin mover la barra horizontal. */
+  #clienteApp .cv-tabla table { font-size: 13px; }
+  #clienteApp .cv-tabla thead th { padding: 8px 8px; }
+  #clienteApp .cv-tabla tbody td { padding: 10px 8px; }
   #clienteApp tbody td { padding: 12px 10px; border-bottom: 1px solid #e6ecf0; vertical-align: middle; }
   #clienteApp td.n, #clienteApp th.n { text-align: right; white-space: nowrap; }
   #clienteApp tr.cv-saldo-fila td { background: #f4f7f9; }
@@ -494,7 +498,7 @@
   .cv-barra-v { display: block; width: 100%; background: var(--accent-soft); border-radius: var(--r) 6px 0 0; min-height: 0; }
   .cv-barra.on .cv-barra-v { background: var(--accent); }
   .cv-barra-l { font-size: 11px; color: var(--ink-soft); }
-  .cv-foot { max-width: 1080px; margin: 10px auto 0; padding: 18px 20px 40px; color: var(--slate); font-size: 11px; line-height: 1.5; }
+  .cv-foot { max-width: 1440px; margin: 10px auto 0; padding: 18px 24px 40px; color: var(--slate); font-size: 11px; line-height: 1.5; }
   /* Pantallas estilo Docta: Inicio con movimientos del día, KPIs del portafolio, Actividad y calendario con detalle */
   .cv-grid3 { grid-template-columns: repeat(3, 1fr); }
   .cv-var { font-size: 14px; font-weight: 600; margin-top: 6px; }
