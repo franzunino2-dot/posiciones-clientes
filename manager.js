@@ -164,6 +164,9 @@ function inicioTicker(t) {
 
 // El precio de compra lo calculamos nosotros (promedio ponderado de las compras; una venta parcial no lo cambia). Cuando el historial no
 // tiene compras que coincidan con la tenencia, queda el costo que informa Gallo y se marca con un asterisco.
+// Valor de una posición en su propia moneda (pesos o dólares), sin pasar por tipo de cambio.
+function valorPropio(p) { return (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.importe, p.mon === "USD" ? 2 : 0); }
+
 function marcaCostoGallo(p) { return p.costoDeCompras ? "" : ` <span class="muted" title="Costo informado por Gallo: el historial de operaciones no tiene compras que coincidan con esta tenencia, así que no se pudo calcular el promedio propio.">*</span>`; }
 
 function tablaTenencias(f) {
@@ -171,10 +174,10 @@ function tablaTenencias(f) {
   return `<div class="table-wrap"><table>
     <thead><tr><th>Activo</th><th>Cantidad</th><th>Precio</th><th>Precio de compra</th><th>Valor</th><th>% de tenencias</th><th>Resultado</th></tr></thead>
     <tbody>${f.pos.map(p => `<tr class="clic" onclick="inicioTicker('${esc(p.t)}')">
-      <td><b>${esc(p.t)}</b><br><span class="muted" style="font-size:11px">${esc(titulo(p.n))}</span></td>
+      <td><b>${esc(tickerMoneda(p))}</b><br><span class="muted" style="font-size:11px">${esc(titulo(p.n))}</span></td>
       <td>${fmtMoney(p.c, 0)}</td><td>${p.mon === "USD" ? "USD " : "$ "}${fmtMoney(p.p, 2)}</td>
       <td>${p.co > 0 ? (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.co, 2) + marcaCostoGallo(p) : `<span class="muted" title="Ingresó a la cuenta sin costo informado">sin costo</span>`}</td>
-      <td><b>${fmtInicio(convInicio(f.c, p.ars))}</b></td><td>${fmtPct(p.ars / tot * 100)}</td>
+      <td><b>${valorPropio(p)}</b></td><td>${fmtPct(p.ars / tot * 100)}</td>
       <td class="${p.co ? claseRes(p.varPct) : ""}">${p.co ? (p.varPct > 0 ? "+" : "") + fmtPct(p.varPct) : "—"}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">Sin posiciones abiertas.</td></tr>`}</tbody>
   </table></div>`;
 }
@@ -252,9 +255,9 @@ function inicioBuscar(txt, silencioso) {
           <tbody>${hs.slice(0, 50).map(h => {
             const f = INICIO.filas.find(x => x.c.id === h.c.id);
             const tot = f ? f.pos.reduce((s, p) => s + p.ars, 0) || 1 : 1;
-            return `<tr class="clic" onclick="inicioAbrir('${esc(h.c.id)}')"><td>${esc(h.c.id)}</td><td>${esc(titulo(h.c.nombre))}</td><td>${fmtMoney(h.p.c, 0)}</td>
+            return `<tr class="clic" onclick="inicioAbrir('${esc(h.c.id)}')"><td>${esc(h.c.id)}</td><td>${esc(titulo(h.c.nombre))} <span class="muted" style="font-size:11px">${esc(tickerMoneda(h.p))}</span></td><td>${fmtMoney(h.p.c, 0)}</td>
               <td>${h.p.co > 0 ? (h.p.mon === "USD" ? "USD " : "$ ") + fmtMoney(h.p.co, 2) + marcaCostoGallo(h.p) : `<span class="muted" title="Ingresó a la cuenta sin costo informado">sin costo</span>`}</td>
-              <td><b>${fmtInicio(convInicio(h.c, h.p.ars))}</b></td><td>${fmtPct(h.p.ars / tot * 100)}</td>
+              <td><b>${valorPropio(h.p)}</b></td><td>${fmtPct(h.p.ars / tot * 100)}</td>
               <td class="${h.p.co ? claseRes(h.p.varPct) : ""}">${h.p.co ? (h.p.varPct > 0 ? "+" : "") + fmtPct(h.p.varPct) : "—"}</td></tr>`;
           }).join("")}</tbody>
         </table></div>

@@ -78,6 +78,16 @@ function updateClienteField(id, path, value) {
   saveOverrides(overrides);
 }
 
+// Ticker según la moneda en la que está la posición: en pesos queda el de Gallo (las ONs ya terminan en O: YM34O), en dólares MEP
+// lleva D (YM34D, AL30D) y en dólares cable lleva C (YM34C, GD30C). Los fondos comunes y los Bopreal (que ya traen la letra en el
+// medio, BPOD7/BPOC7) quedan como vienen.
+function tickerMoneda(p, mon) {
+  const t = String(p.t || ""), m = mon || p.mon || "ARS";
+  if (m !== "USD" || p.factorUnidad === 0.001 || /^BPO/.test(t) || /[DC]$/.test(t)) return t;
+  const base = t.length >= 4 && /O$/.test(t) ? t.slice(0, -1) : t;
+  return base + (p.cable ? "C" : "D");
+}
+
 function calcPosicion(pos) {
   // pos.factorUnidad viene de Gallo cuando el dato es en vivo (derivado del propio "importe"
   // que manda Gallo, no adivinado por ticker) — con eso alcanza para cualquier bono/ON/letra
@@ -285,8 +295,8 @@ function renderDashboardCliente(cli) {
         <div class="mini"><span class="stat-label">TIR anualizada</span><b>—</b><span class="stat-sub">Datos insuficientes</span></div>
         <div class="mini"><span class="stat-label">Mejor activo</span><b class="pos">${mejor ? mejor.t : "—"}</b><span class="stat-sub">${mejor ? fmtPct(mejor.varPct) : "Sin datos"}</span></div>
         <div class="mini"><span class="stat-label">Peor activo</span><b class="neg">${peor ? peor.t : "—"}</b><span class="stat-sub">${peor ? fmtPct(peor.varPct) : "Sin datos"}</span></div>
-        <div class="mini ${cauc.length ? "warn" : ""}" style="grid-column:span 2"><span class="stat-label">Caución tomada</span>
-          <b>${cauc.length ? cauc.join(" · ") : "Sin caución"}</b><span class="stat-sub">Saldo de cuenta corriente negativo</span></div>
+        ${cauc.length ? `<div class="mini warn" style="grid-column:span 2"><span class="stat-label">Caución tomada</span>
+          <b>${cauc.join(" · ")}</b><span class="stat-sub">Saldo de cuenta corriente negativo</span></div>` : ""}
       </div>
     </div>
 
@@ -458,7 +468,7 @@ function renderActuales(cli, key, simbolo) {
     const tipo = esBono ? "Bono/Letra" : "Acción/CEDEAR";
     return `
       <tr>
-        <td>${pos.t}${key === "detalleDolares" ? ` <span class="cal-on" style="${pos.cable ? "background:rgba(245,158,11,.16);color:#f59e0b" : ""}">${pos.cable ? "CABLE" : "MEP"}</span>` : ""}<br><span class="muted" style="font-size:11px">${pos.n}</span></td>
+        <td>${tickerMoneda(pos, key === "detalleDolares" ? "USD" : "ARS")}<br><span class="muted" style="font-size:11px">${pos.n}</span></td>
         <td>${simbolo} ${fmtMoney(importe)}</td>
         <td>${esAdmin() ? `<input type="number" value="${pos.c}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'c',this.value)">` : fmtMoney(pos.c, 0)}</td>
         <td>${esAdmin() ? `<input type="number" value="${pos.p}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'p',this.value)">` : fmtMoney(pos.p)}</td>
@@ -682,10 +692,12 @@ function rendTarjetas(cid, trades, desde, hasta, estilo) {
     : `<section class="cv-card cv-kpi"><span class="cv-etq">${etq}</span><div class="cv-kpi-n ${neutro ? "" : cls(v)}">${fmt(v, mon)}</div>${sub ? `<span class="cv-sub">${sub}</span>` : ""}</section>`;
   const por = mon => {
     const x = mod[mon], sufijo = mon === "USD" ? "(USD)" : "($)";
+    // Quien no tomó ni colocó cauciones en el período no ve nada de cauciones: tarjeta y texto salen.
+    const hayCau = !!(x.n || x.costo || x.renta);
     return [
       card(`Dividendos y rentas cobrados ${sufijo}`, x.cobros, mon, `${nCob(mon)} cobros${x.sin && !REND_OPT.sin ? " · más rentas sin desglose de capital" : ""}`),
-      card(`Costo de cauciones ${sufijo}`, x.costo, mon, x.renta ? `Renta de colocadas: ${fmt(x.renta, mon)}` : (x.n ? "Cauciones tomadas del período" : "Sin cauciones en el período")),
-      card(`Resultado neto ${sufijo}`, x.total, mon, "Ventas + dividendos y rentas + cauciones"),
+      hayCau ? card(`Costo de cauciones ${sufijo}`, x.costo, mon, x.renta ? `Renta de colocadas: ${fmt(x.renta, mon)}` : "Cauciones tomadas del período") : "",
+      card(`Resultado neto ${sufijo}`, x.total, mon, hayCau ? "Ventas + dividendos y rentas + cauciones" : "Ventas + dividendos y rentas"),
     ].join("");
   };
   return m ? `<div class="stats-row">${por("ARS")}</div><div class="stats-row">${por("USD")}</div>` : `<div class="cv-grid cv-grid3">${por("ARS")}${por("USD")}</div>`;
@@ -707,6 +719,8 @@ function rendHtmlFlujos(cid, trades, desde, hasta, estilo) {
   const td = (v, mon, fuerte) => `<td class="${m ? "" : "n "}${cls(v)}">${fuerte ? "<b>" : ""}${v ? sg(v, mon) : "—"}${fuerte ? "</b>" : ""}</td>`;
   const fila = (nombre, key, extra) => `<tr><td>${nombre}</td>${monedas.map(mon => td(mod[mon][key], mon)).join("")}</tr>`;
   const sinHay = monedas.some(mon => mod[mon].sin);
+  // Cauciones: solo se muestran (filas, tabla y título) si la cuenta tomó o colocó alguna en el período.
+  const hayCau = ["ARS", "USD"].some(mon => { const t = f.cauciones.totales[mon]; return t.n || t.costo || t.renta; });
 
   const opciones = `
     <div style="display:flex;gap:18px;flex-wrap:wrap;margin:4px 0 12px;font-size:13px">
@@ -721,11 +735,11 @@ function rendHtmlFlujos(cid, trades, desde, hasta, estilo) {
         ${fila("Ganancia por ventas", "ventas")}
         ${fila("Cobros: dividendos y rentas", "cobros")}
         ${sinHay ? `<tr><td>Rentas sin desglose de capital <span class="${m ? "muted" : "cv-sub"}">${REND_OPT.sin ? "(sumadas)" : "(no sumadas)"}</span></td>${monedas.map(mon => `<td class="${m ? "" : "n "}${m ? "muted" : "cv-gris"}">${mod[mon].sin ? sg(mod[mon].sin, mon) : "—"}</td>`).join("")}</tr>` : ""}
-        <tr><td>Cauciones tomadas: costo</td>${monedas.map(mon => td(mod[mon].costo, mon)).join("")}</tr>
-        <tr><td>Cauciones colocadas: renta</td>${monedas.map(mon => td(mod[mon].renta, mon)).join("")}</tr>
+        ${hayCau ? `<tr><td>Cauciones tomadas: costo</td>${monedas.map(mon => td(mod[mon].costo, mon)).join("")}</tr>
+        <tr><td>Cauciones colocadas: renta</td>${monedas.map(mon => td(mod[mon].renta, mon)).join("")}</tr>` : ""}
         <tr><td><b>Resultado neto del período</b></td>${monedas.map(mon => td(mod[mon].total, mon, true)).join("")}</tr>
       </tbody>
-    </table></div>` : `<p class="${m ? "muted" : "cv-vacio"}">No hay ventas, cobros ni cauciones entre ${rotulo}.</p>`;
+    </table></div>` : `<p class="${m ? "muted" : "cv-vacio"}">No hay ventas ni cobros${hayCau ? " ni cauciones" : ""} entre ${rotulo}.</p>`;
 
   // Cobros del período.
   const cobros = f.cobros.slice(0, 400);
@@ -762,7 +776,7 @@ function rendHtmlFlujos(cid, trades, desde, hasta, estilo) {
     </details>
     ${nota(`El costo es el interés pagado en las cauciones tomadas (lo que se devolvió de más sobre el capital recibido); la renta es lo cobrado en las colocadas. Se cuentan las cauciones concertadas en el período con sus dos patas liquidadas${cau.incompletas ? `; ${cau.incompletas} sin liquidar o incompletas quedan afuera` : ""}.`)}` : `<p class="${m ? "muted" : "cv-vacio"}">No hay cauciones entre ${rotulo}.</p>`;
 
-  return panel(`Resultado del período con cobros y cauciones · ${rotulo}`, resumen) + panel("Cobros del período", tablaCobros) + panel("Cauciones del período", tablaCau);
+  return panel(`Resultado del período con cobros${hayCau ? " y cauciones" : ""} · ${rotulo}`, resumen) + panel("Cobros del período", tablaCobros) + (hayCau ? panel("Cauciones del período", tablaCau) : "");
 }
 
 function renderRendimiento(cli) {
