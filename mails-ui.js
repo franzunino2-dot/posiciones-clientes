@@ -351,7 +351,7 @@ async function mlEnvios() {
 // Un mail a UN cliente con el detalle de la operación (suscribir o rescatar un fondo, transferir a su banco, comprar o vender un activo)
 // para que responda OK. La IA arma el texto y el detalle a partir de lo que se le cuenta; el pedido de OK lo agrega la plantilla. Ver mails.js.
 const CF_TIPOS = ["Suscripción de fondo", "Rescate de fondo", "Transferencia a cuenta bancaria", "Compra de activo", "Venta de activo", "Otra operación"];
-const mlCfNuevo = () => ({ q: "", res: [], sel: null, cuenta: "", tipo: CF_TIPOS[0], instr: "", asunto: "", titulo: "", intro: "", detalleTxt: "", nota: "", responder: (ML.estado && ML.estado.respuestas) || "", copia: true, prueba: "", redactando: false, enviando: false, msg: "", msgOk: true, recientes: [], vistaTimer: null });
+const mlCfNuevo = () => ({ q: "", res: [], sel: null, cuenta: "", tipo: CF_TIPOS[0], instr: "", asunto: "", titulo: "", intro: "", detalleTxt: "", nota: "", prueba: "", redactando: false, enviando: false, msg: "", msgOk: true, recientes: [], vistaTimer: null });
 
 function mlTabs() {
   return `<div class="mk-pills" style="margin:0 0 16px"><button class="${ML.modo === "conf" ? "" : "on"}" onclick="mlModo('masivo')">Comunicados a clientes</button><button class="${ML.modo === "conf" ? "on" : ""}" onclick="mlModo('conf')">Confirmar una operación</button></div>`;
@@ -415,11 +415,11 @@ function mlPintarConf() {
         <section class="mk-card">
           <h3>4 · ENVIAR</h3>
           ${cf.msg ? `<p class="${cf.msgOk ? "pos" : "neg"}" style="margin:0 0 10px;font-size:13px">${mlEsc(cf.msg)}</p>` : ""}
-          <div class="mk-pills" style="margin-bottom:6px"><span class="mk-nota">Las respuestas llegan a:</span><input type="email" placeholder="tu mail" value="${mlEsc(cf.responder)}" oninput="ML.cf.responder=this.value" style="min-width:260px"></div>
-          <label class="ml-chk" style="margin:0 0 14px"><input type="checkbox" ${cf.copia ? "checked" : ""} onchange="ML.cf.copia=this.checked"> Mandarme una copia oculta de lo que envío (queda de constancia en tu casilla)</label>
+          <div class="ml-confirma" style="margin-bottom:14px"><p style="margin:0;font-size:14px">Sale desde <b>${mlEsc((e.conf && e.conf.desde) || "(sin configurar)")}</b>${e.conf && e.conf.cc && e.conf.cc.length ? ` con copia a <b>${e.conf.cc.map(mlEsc).join(", ")}</b>` : ""}. El OK del cliente te llega por respuesta a esa casilla.</p></div>
+          ${e.conf && e.conf.listo ? "" : `<p class="neg" style="font-size:13px;margin:0 0 12px">Todavía no se pueden enviar confirmaciones reales desde ${mlEsc((e.conf && e.conf.desde) || "tu casilla")}: falta cargar en el .env la contraseña de aplicación de esa casilla. Mientras tanto podés armar el mail y enviar la prueba.</p>`}
           <div class="mk-pills" style="margin-bottom:6px"><input type="email" placeholder="Tu mail para la prueba" value="${mlEsc(cf.prueba)}" oninput="ML.cf.prueba=this.value" style="min-width:250px"><button onclick="mlCfProbar()" ${e.smtp ? "" : "disabled"}>Enviar prueba</button></div>
           <p class="mk-nota" style="margin:0 0 14px">La prueba sale solo a esa dirección, marcada [PRUEBA].</p>
-          <button class="btn-primary" onclick="mlCfEnviar()" ${e.smtp && s && !cf.enviando ? "" : "disabled"}>${cf.enviando ? "Enviando…" : (s ? `Enviar a ${mlEsc(s.nombre || s.email)}` : "Elegí un cliente")}</button>
+          <button class="btn-primary" onclick="mlCfEnviar()" ${e.smtp && e.conf && e.conf.listo && s && !cf.enviando ? "" : "disabled"}>${cf.enviando ? "Enviando…" : (s ? `Enviar a ${mlEsc(s.nombre || s.email)}` : "Elegí un cliente")}</button>
           <p class="mk-nota" style="margin:8px 0 0">La confirmación llega a su mail y su OK vuelve por respuesta a tu casilla: esta página no lo registra.</p>
         </section>
         ${cf.recientes.length ? `<section class="mk-card"><h3>CONFIRMACIONES ENVIADAS RECIENTEMENTE</h3><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Cuenta</th><th>Operación</th><th>Asunto</th></tr></thead><tbody>${cf.recientes.map(x => `<tr><td>${new Date(x.ts).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}</td><td>${mlEsc(x.cliente || x.a)}</td><td>${mlEsc(x.cuenta || "")}</td><td>${mlEsc(x.operacion || "")}</td><td>${mlEsc(x.asunto)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
@@ -464,7 +464,6 @@ function mlCfControl(prueba) {
   const cf = ML.cf, m = mlCfMail();
   if (!m.asunto.trim() || !m.detalle.length) return "Falta el asunto o el detalle de la operación (una fila por línea con el formato Etiqueta: valor).";
   if (/\bTBD\b/.test([m.asunto, m.titulo, m.intro, m.nota, ...m.detalle.map(r => r.v)].join(" "))) return "El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar.";
-  if (cf.responder.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cf.responder.trim())) return "El mail donde querés recibir las respuestas no es válido.";
   return "";
 }
 
@@ -472,7 +471,7 @@ async function mlCfProbar() {
   const cf = ML.cf, err = mlCfControl(true);
   if (err) { cf.msg = err; cf.msgOk = false; return mlPintarConf(); }
   try {
-    const j = await mlApi("confirmacion/enviar", { ...mlCfMail(), a: cf.prueba, prueba: true, responder: cf.responder, cliente: cf.sel && cf.sel.nombre, cuenta: cf.cuenta, tipo: cf.tipo });
+    const j = await mlApi("confirmacion/enviar", { ...mlCfMail(), a: cf.prueba, prueba: true, cliente: cf.sel && cf.sel.nombre, cuenta: cf.cuenta, tipo: cf.tipo });
     cf.msg = j.ok ? `Prueba enviada a ${j.enviado}. Revisá la bandeja de entrada (y el spam).` : j.error; cf.msgOk = !!j.ok;
   } catch (e) { cf.msg = "No se pudo enviar la prueba: " + e.message; cf.msgOk = false; }
   mlPintarConf();
@@ -485,10 +484,10 @@ async function mlCfEnviar() {
   if (!confirm(`Vas a enviar "${cf.asunto}" a ${s.nombre || s.email} (${s.email}) para que confirme la operación. ¿Enviar?`)) return;
   cf.enviando = true; cf.msg = ""; mlPintarConf();
   try {
-    const j = await mlApi("confirmacion/enviar", { ...mlCfMail(), a: s.email, responder: cf.responder, copia: cf.copia, cliente: s.nombre, cuenta: cf.cuenta, tipo: cf.tipo });
+    const j = await mlApi("confirmacion/enviar", { ...mlCfMail(), a: s.email, cliente: s.nombre, cuenta: cf.cuenta, tipo: cf.tipo });
     if (j.ok) {
-      const aviso = `Confirmación enviada a ${s.nombre || s.email} (${j.enviado}). Cuando responda OK te llega a ${cf.responder || "la casilla de respuestas"}.`;
-      const keep = { responder: cf.responder, copia: cf.copia, prueba: cf.prueba, tipo: cf.tipo };
+      const aviso = `Confirmación enviada a ${s.nombre || s.email} (${j.enviado}). Cuando responda OK te llega a ${(ML.estado.conf && ML.estado.conf.desde) || "tu casilla"}.`;
+      const keep = { prueba: cf.prueba, tipo: cf.tipo };
       ML.cf = { ...mlCfNuevo(), ...keep, msg: aviso, msgOk: true };
       mlCfRecientes();
     } else { cf.msg = j.error; cf.msgOk = false; }

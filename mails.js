@@ -9,6 +9,11 @@
 //   MAIL_REPLY_TO        opcional, a dónde llegan las respuestas
 //   ANTHROPIC_API_KEY    para redactar con IA (opcional: sin clave se escribe a mano)
 //   ANTHROPIC_WORKSPACE_ID  solo si la clave es de usuario (sk-ant-usr-...): el ID del espacio de trabajo (wrkspc_...)
+//   Confirmaciones de operaciones (mail a un cliente para que responda OK): salen de la casilla de quien opera, no de la de difusión.
+//   MAIL_CONF_FROM       remitente, ej. Francisco Zunino <fzunino@equanimasecurities.com>
+//   MAIL_CONF_CC         siempre en copia (visible), ej. backoffice@equanimasecurities.com (varios separados por coma)
+//   MAIL_CONF_SMTP_USER / MAIL_CONF_SMTP_PASS   credenciales de ESA casilla (contraseña de aplicación de Google); usa MAIL_SMTP_HOST/PORT
+//   MAIL_CONF_ALIAS_OK=1 alternativa: la casilla de difusión ya tiene a MAIL_CONF_FROM configurada en Gmail como "Enviar como"
 //   MAIL_ENVIO_MASIVO=1  habilita el envío a varios destinatarios (apagado por defecto)
 //   MAIL_LOTE (20) y MAIL_PAUSA_MS (4000)   cuántos mails por tanda y la pausa entre tandas
 
@@ -44,11 +49,18 @@ const cfg = () => ({
   replyTo: (process.env.MAIL_REPLY_TO || '').trim(),
   ia: (process.env.ANTHROPIC_API_KEY || '').trim(),
   iaEspacio: (process.env.ANTHROPIC_WORKSPACE_ID || '').trim(), // solo para claves de usuario (sk-ant-usr-), que no están atadas a un espacio de trabajo
+  confFrom: (process.env.MAIL_CONF_FROM || '').trim(),
+  confCc: (process.env.MAIL_CONF_CC || '').split(/[,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean),
+  confUser: (process.env.MAIL_CONF_SMTP_USER || '').trim(), confPass: process.env.MAIL_CONF_SMTP_PASS || '',
+  confAlias: ['1', 'true', 'si'].includes(String(process.env.MAIL_CONF_ALIAS_OK || '').toLowerCase()),
   masivo: ['1', 'true', 'si'].includes(String(process.env.MAIL_ENVIO_MASIVO || '').toLowerCase()),
   lote: Math.max(1, Number(process.env.MAIL_LOTE || 20)),
   pausa: Math.max(0, Number(process.env.MAIL_PAUSA_MS || 4000)),
 });
 const smtpListo = c => !!(c.host && c.user && c.pass && c.from);
+// Las confirmaciones solo salen si hay un remitente propio Y una forma real de enviar como ese remitente (credenciales de su casilla o el
+// alias ya configurado en Gmail); si no, Gmail cambiaría el remitente por el de la casilla de difusión sin avisar.
+const confListo = c => !!(c.host && c.confFrom && ((c.confUser && c.confPass) || (c.confAlias && c.user && c.pass)));
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const limpiaLinea = s => String(s || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200); // el asunto no puede traer saltos de línea
@@ -264,7 +276,7 @@ function registrar(app, { requireAuth, comitentes }) {
   app.get('/api/mails/estado', requireAuth, soloAlyc, async (req, res) => {
     const c = cfg(); const d = await destinatarios();
     res.json({
-      ok: true, smtp: smtpListo(c), desde: c.from || null, respuestas: c.replyTo || ((c.from.match(/<([^>]+)>/) || [])[1]) || c.user || '', ia: !!c.ia, masivo: c.masivo, lote: c.lote,
+      ok: true, smtp: smtpListo(c), desde: c.from || null, conf: { desde: c.confFrom || null, cc: c.confCc, listo: confListo(c), propia: !!(c.confUser && c.confPass) }, ia: !!c.ia, masivo: c.masivo, lote: c.lote,
       faltan: [...(smtpListo(c) ? [] : ['MAIL_SMTP_HOST, MAIL_SMTP_USER, MAIL_SMTP_PASS y MAIL_FROM']), ...(c.ia ? [] : ['ANTHROPIC_API_KEY (para redactar con IA)'])],
       destinatarios: { enLista: d.filter(x => x.enLista && x.valido && !x.baja).length, hayLista: !!leerDifusion(), mails: d.length, validos: d.filter(x => x.valido && !x.baja).length, bajas: d.filter(x => x.baja).length, invalidos: d.filter(x => !x.valido).length },
     });
@@ -477,24 +489,29 @@ El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cu
 
   app.post('/api/mails/confirmacion/enviar', requireAuth, soloAlyc, async (req, res) => {
     const c = cfg();
-    if (!smtpListo(c)) return res.status(503).json({ ok: false, error: 'Falta configurar el servidor de correo en el .env.' });
-    const b = req.body || {}, mail = camposConf(b), a = String(b.a || "").trim().toLowerCase(), prueba = !!b.prueba;
+    const b = req.body || {}, mail = camposConf(b), a = String(b.a || '').trim().toLowerCase(), prueba = !!b.prueba;
+    if (!c.confFrom) return res.status(503).json({ ok: false, error: 'Falta MAIL_CONF_FROM en el .env: el remitente de las confirmaciones.' });
+    if (!c.host) return res.status(503).json({ ok: false, error: 'Falta configurar el servidor de correo en el .env.' });
+    // Un envío real a un cliente nunca sale de otra casilla: hasta que esté lista la de quien opera, solo se permite la prueba.
+    if (!prueba && !confListo(c)) return res.status(503).json({ ok: false, error: `Todavía no se puede enviar desde ${c.confFrom}: falta cargar en el .env la contraseña de aplicación de esa casilla (MAIL_CONF_SMTP_USER y MAIL_CONF_SMTP_PASS) o configurarla como "Enviar como" en Gmail y poner MAIL_CONF_ALIAS_OK=1. La prueba sí se puede enviar.` });
     if (!mailValido(a)) return res.status(400).json({ ok: false, error: 'Falta el mail del destinatario.' });
     if (!mail.asunto || !mail.detalle.length) return res.status(400).json({ ok: false, error: 'Falta el asunto o el detalle de la operación.' });
     if (/\bTBD\b/.test([mail.asunto, mail.titulo, mail.cuerpo, mail.nota, ...mail.detalle.map(x => x.v)].join(' '))) return res.status(400).json({ ok: false, error: 'El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar.' });
     // Solo a mails de clientes (o, en la prueba, a quien se indique): no se manda una confirmación a una dirección cualquiera.
-    if (!prueba && !(await destinatarios()).some(x => x.email === a)) return res.status(400).json({ ok: false, error: "Ese mail no es de ningún cliente. Buscá al cliente y elegilo de la lista." });
-    const responder = mailValido(String(b.responder || "").trim().toLowerCase()) ? String(b.responder).trim().toLowerCase() : (c.replyTo || undefined);
-    const adjuntos = Object.entries(IMAGENES).filter(([, p]) => fs.existsSync(p)).map(([cid, p]) => ({ filename: cid + ".png", path: p, cid }));
+    if (!prueba && !(await destinatarios()).some(x => x.email === a)) return res.status(400).json({ ok: false, error: 'Ese mail no es de ningún cliente. Buscá al cliente y elegilo de la lista.' });
+    const adjuntos = Object.entries(IMAGENES).filter(([, p]) => fs.existsSync(p)).map(([cid, p]) => ({ filename: cid + '.png', path: p, cid }));
+    // Sale con las credenciales de la casilla de quien opera (o, con alias, las de difusión); siempre con copia visible al backoffice.
+    const cred = c.confUser && c.confPass ? { user: c.confUser, pass: c.confPass } : { user: c.user, pass: c.pass };
+    const cc = c.confCc.filter(x => x !== a);
     try {
-      await transporte(c).sendMail({
-        from: c.from, to: a, bcc: !prueba && b.copia && responder ? responder : undefined, replyTo: responder,
-        subject: (prueba ? "[PRUEBA] " : "") + mail.asunto,
+      await transporte({ ...c, ...cred }).sendMail({
+        from: c.confFrom, to: a, cc: cc.length ? cc : undefined,
+        subject: (prueba ? '[PRUEBA] ' : '') + mail.asunto,
         html: htmlMail({ ...mail, saludo: 'Estimados:' }), text: textoMail({ ...mail, saludo: 'Estimados:' }), attachments: adjuntos,
         headers: { 'X-Equanima-Origen': 'posiciones-clientes', 'X-Equanima-Tipo': 'confirmacion-operacion' },
       });
-      anotar({ ts: new Date().toISOString(), tipo: prueba ? 'confirmacion-prueba' : 'confirmacion', por: req.sesion.email, a, cuenta: limpiaLinea(b.cuenta), cliente: limpiaLinea(b.cliente), operacion: limpiaLinea(b.tipo), asunto: mail.asunto, respuestasA: responder || null });
-      res.json({ ok: true, enviado: a });
+      anotar({ ts: new Date().toISOString(), tipo: prueba ? 'confirmacion-prueba' : 'confirmacion', por: req.sesion.email, a, cc, desde: c.confFrom, cuenta: limpiaLinea(b.cuenta), cliente: limpiaLinea(b.cliente), operacion: limpiaLinea(b.tipo), asunto: mail.asunto });
+      res.json({ ok: true, enviado: a, cc, desde: c.confFrom });
     } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo enviar: ' + String(e.message).slice(0, 200) }); }
   });
 
