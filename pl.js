@@ -25,6 +25,12 @@ const FLUJOS_EFECTIVO = new Set(['COBR', 'CU$S', 'PAGO', 'PAU$']);
 const FLUJOS_TITULOS = new Set(['DETR', 'RTTR']);
 const INTERESES = new Set(['TCCD', 'TOCT', 'CCCD', 'CCTE']);
 const DIA = 86400000;
+// Fecha en que un movimiento mueve de verdad la plata o los títulos de la cuenta: la de LIQUIDACIÓN. La posición y el efectivo que informa
+// Gallo son los liquidados, así que para reconstruir el valor de un día anterior hay que deshacer lo que liquidó DESPUÉS de ese día, no
+// lo que se concertó después. Con la fecha de concertación, una caución tomada el lunes (contado el lunes, término el martes) dejaba
+// el pago del martes sin deshacer en el cierre del lunes: el valor del lunes salía 2.100 millones más bajo y el martes figuraba ese salto
+// como "intereses de caución". Si el movimiento no trae fecha de liquidación se usa la de concertación.
+const fmov = x => x.fl || x.f;
 
 const isoHoy = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const sumarDias = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * DIA).toISOString().slice(0, 10);
@@ -104,14 +110,25 @@ function crearPL({ historial, leerPortafolios, cronogramaDe }) {
     const valorHoy = num(port.resumen.TotalPosicion);
 
     // Movimientos de títulos y de efectivo.
+    // Gallo suma a la caja y a las tenencias los movimientos recién al cierre del día: los concertados hoy (que el historial trae de las
+    // operaciones del día) todavía no están en lo que informa, así que no se deshacen ni se cuentan como aporte.
     const filas = [];
-    h.pesos.forEach(x => filas.push({ ...x, mon: 'ARS' }));
-    h.usd.forEach(x => filas.push({ ...x, mon: 'USD' }));
+    h.pesos.forEach(x => { if (x.f < hoy) filas.push({ ...x, mon: 'ARS' }); });
+    h.usd.forEach(x => { if (x.f < hoy) filas.push({ ...x, mon: 'USD' }); });
+    // Cauciones: Gallo trae la pata de término al liquidar, pero ya la descuenta de la caja. Si el historial todavía no la tiene, se arma con
+    // el capital de la pata de contado (sin intereses) y liquidando el siguiente día hábil.
+    const TERMINO = new Set(['TOCT', 'TCTM', 'CCTE', 'CCTM']);
+    const lado = c => (CAUC_T.has(c) ? 'T' : 'C');
+    const conTermino = new Set(filas.filter(x => TERMINO.has(x.c)).map(x => x.f + x.mon + lado(x.c)));
+    const sigHabil = d => { let r = sumarDias(d, 1); while ([0, 6].includes(new Date(r + 'T12:00:00Z').getUTCDay())) r = sumarDias(r, 1); return r; };
+    filas.filter(x => CAUC_CONTADO.has(x.c) && x.i && !conTermino.has(x.f + x.mon + lado(x.c))).forEach(x => {
+      filas.push({ f: x.f, fl: sigHabil(x.f), c: lado(x.c) === 'T' ? 'TOCT' : 'CCTE', t: 'VARIAS', q: null, i: -x.i, mon: x.mon, sintetica: true });
+    });
     const conTicker = filas.filter(x => x.t && !/VARIAS/i.test(x.t) && x.q && !FUTUROS.has(x.c));
 
     // Series de precios de las especies en juego (solo las que tuvieron cantidad en alguna de las dos fechas).
     const tickers = new Set(Object.keys(hold));
-    conTicker.filter(x => x.f > d1).forEach(x => tickers.add(x.t));
+    conTicker.filter(x => fmov(x) > d1).forEach(x => tickers.add(x.t));
     const series = {};
     await Promise.all([...tickers].map(async t => {
       const e = hold[t];
@@ -177,12 +194,25 @@ function crearPL({ historial, leerPortafolios, cronogramaDe }) {
       return { v: 0, fuente: 'sin precio' };
     }
 
+    // Caución abierta a la fecha d: la plata del contado ya está en la caja pero el término (devolución con intereses, o cobro si la cuenta
+    // colocó) todavía no liquidó. Sin descontarlo, el valor de la cuenta incluye plata prestada y el día que vence figura como pérdida o ganancia
+    // por el capital entero. Se suma la pata de término pendiente.
+    const abiertas = d => {
+      const a = { ars: 0, usd: 0 };
+      filas.forEach(x => {
+        if (!x.i) return;
+        let v = 0;
+        if (TERMINO.has(x.c) && x.f <= d && fmov(x) > d) v = x.i;
+        if (v) a[x.mon === 'ARS' ? 'ars' : 'usd'] += v;
+      });
+      return a;
+    };
     const valorEn = d => {
-      if (d >= hoy) return { ars: valorHoy, tc: tcGallo, usd: valorHoy / tcGallo, tenencias: null };
+      if (d >= hoy) return { ars: valorHoy, tc: tcGallo, usd: valorHoy / tcGallo, tenencias: null, ab: { ars: 0, usd: 0 } };
       let tenencias = 0, valuado = 0, aPrecioActual = 0;
       const qty = {};
       Object.keys(hold).forEach(t => { qty[t] = hold[t].q; });
-      conTicker.forEach(x => { if (x.f > d) qty[x.t] = (qty[x.t] || 0) - x.q; });
+      conTicker.forEach(x => { if (fmov(x) > d) qty[x.t] = (qty[x.t] || 0) - x.q; });
       Object.entries(qty).forEach(([t, q]) => {
         if (Math.abs(q) < 1e-9) return;
         const u = unidadEn(t, d);
@@ -191,17 +221,18 @@ function crearPL({ historial, leerPortafolios, cronogramaDe }) {
         if (u.fuente === 'actual' || u.fuente === 'sin precio') aPrecioActual += Math.abs(v);
       });
       let ars = cajaArs, usd = cajaUsd;
-      filas.forEach(x => { if (x.f > d && x.i) { if (x.mon === 'ARS') ars -= x.i; else usd -= x.i; } });
+      filas.forEach(x => { if (fmov(x) > d && x.i) { if (x.mon === 'ARS') ars -= x.i; else usd -= x.i; } });
       const tc = mepDia(d);
-      const total = tenencias + ars + usd * tc;
-      return { ars: total, tc, usd: total / tc, tenencias, valuado, aPrecioActual };
+      const ab = abiertas(d);
+      const total = tenencias + ars + ab.ars + (usd + ab.usd) * tc;
+      return { ars: total, tc, usd: total / tc, tenencias, valuado, aPrecioActual, ab };
     };
 
     const v1 = valorEn(d1), v2 = valorEn(d2);
 
     // Aportes y retiros del período (efectivo y títulos que entran o salen de la cuenta).
     const flujos = [];
-    filas.filter(x => x.f > d1 && x.f <= d2).forEach(x => {
+    filas.filter(x => fmov(x) > d1 && fmov(x) <= d2).forEach(x => {
       if (FLUJOS_EFECTIVO.has(x.c) && x.i) {
         const tc = mepDia(x.f);
         flujos.push({ f: x.f, c: x.c, ars: x.mon === 'ARS' ? x.i : x.i * tc, usd: x.mon === 'USD' ? x.i : x.i / tc });
@@ -221,11 +252,15 @@ function crearPL({ historial, leerPortafolios, cronogramaDe }) {
     const ars = armar('ars', v1.ars, v2.ars), usd = armar('usd', v1.usd, v2.usd);
 
     // Desglose del resultado: lo que ya se cobró o se realizó y el resto (cambio en lo no realizado).
-    const en = x => x.f > d1 && x.f <= d2;
+    const en = x => fmov(x) > d1 && fmov(x) <= d2;
     const valor = x => { const tc = mepDia(x.f); return x.mon === 'ARS' ? { ars: x.i, usd: x.i / tc } : { ars: x.i * tc, usd: x.i }; };
     const grupo = pred => filas.filter(x => en(x) && x.i && pred(x)).reduce((a, x) => { const v = valor(x); return { ars: a.ars + v.ars, usd: a.usd + v.usd }; }, { ars: 0, usd: 0 });
     const cobros = grupo(x => x.c === 'DIV' || x.c === 'RTA');
-    const intereses = grupo(x => INTERESES.has(x.c));
+    // Intereses de caución: lo que se movió en las patas del período más el cambio del capital abierto (el capital que entra y sale no es resultado).
+    const intCau = grupo(x => INTERESES.has(x.c));
+    const dAb = (a, b) => ({ ars: a.ars - b.ars, usd: a.usd - b.usd });
+    const cambioAb = dAb(v2.ab, v1.ab);
+    const intereses = { ars: intCau.ars + cambioAb.ars + cambioAb.usd * v2.tc, usd: intCau.usd + cambioAb.usd + cambioAb.ars / v2.tc };
     const gastos = grupo(x => { const t = tipoDe(x.c, h.codigos[x.c]); return t === 'Retención' || t === 'Bonificación' || t === 'Crédito' || t === 'Ajuste'; });
     const g = historial.gananciasDe(id);
     const realizado = (g ? g.ganancias : []).filter(x => x.fecha > d1 && x.fecha <= d2).reduce((a, x) => {
