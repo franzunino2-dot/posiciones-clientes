@@ -84,6 +84,16 @@ const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, `<strong style="color:${C.d
 // Sin guion largo ni medio (regla de estilo de Equanima): entre números es "a", en el resto una coma.
 const sinGuionLargo = s => String(s == null ? '' : s).replace(/(\d)\s*[–—]\s*(\d)/g, '$1 a $2').replace(/\s*[–—]\s*/g, ', ');
 
+// Detalle de una operación a confirmar: filas etiqueta / valor sobre reglas finas.
+function bloqueDetalle(rows) {
+  const filas = (rows || []).filter(r => r && String(r.k || "").trim() && String(r.v || "").trim());
+  if (!filas.length) return "";
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:20px;border-top:2px solid ${C.deep};">${filas.map((r, i) =>
+    `<tr><td valign="top" style="padding:10px 12px 10px 0;width:38%;border-bottom:1px solid ${C.line};font-family:${FUENTE};font-size:11px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:${C.muted};">${esc(r.k)}</td><td valign="top" style="padding:10px 0;border-bottom:1px solid ${C.line};font-family:${FUENTE};font-size:14px;line-height:1.45;font-weight:bold;color:${C.deep};">${esc(r.v)}</td></tr>`).join("")}</table>`;
+}
+// Pedido de confirmación: texto fijo (no lo escribe la IA). El cliente confirma respondiendo OK al mail.
+const CIERRE_CONFIRMACION = "Para cursar la operación necesitamos su confirmación. Respondan este mail con la palabra OK. Si algún dato no es correcto, respondan indicándolo y no la cursaremos.";
+
 function urlBoton(u) {
   const s = String(u || '').trim();
   return /^(https:\/\/|mailto:)[^\s"<>]+$/i.test(s) ? s : 'mailto:' + MAIL_INFO;
@@ -119,7 +129,7 @@ function prepararAdjuntos(lista) {
 }
 
 // img(cid) arma la etiqueta de imagen: en el mail real apunta al adjunto en línea (cid:), en la vista previa a un data URI.
-function htmlMail({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl }, img = cid => `cid:${cid}`) {
+function htmlMail({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl, detalle, nota, transaccional }, img = cid => `cid:${cid}`) {
   const boton = limpiaLinea(botonTexto).slice(0, 60);
   return `<!doctype html>
 <html lang="es" xml:lang="es"><head><meta charset="utf-8"><meta http-equiv="Content-Language" content="es"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -140,7 +150,7 @@ function htmlMail({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl }, im
   }
 </style></head>
 <body lang="es" style="margin:0;padding:0;background-color:${C.alt};">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#EDF1F4;">${esc(titulo)}. Comunicado de Equanima Securities para sus clientes.</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#EDF1F4;">${esc(titulo)}. ${transaccional ? "Operación para confirmar." : "Comunicado de Equanima Securities para sus clientes."}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${C.alt};"><tr><td class="ext" align="center" style="padding:32px 16px;">
 <!--[if mso]><table role="presentation" width="640" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;margin:0 auto;background-color:#FFFFFF;border-radius:2px;overflow:hidden;">
@@ -154,6 +164,9 @@ ${segmento ? `<p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:
 <h1 style="margin:${segmento ? 8 : 0}px 0 0;font-size:19px;line-height:1.3;font-weight:bold;color:${C.deep};">${esc(titulo)}</h1>
 <p style="margin:18px 0 0;font-size:14px;line-height:1.6;color:${C.muted};">${esc(saludo)}</p>
 ${bloquesCuerpo(cuerpo)}
+${bloqueDetalle(detalle)}
+${nota ? `<p style="margin:14px 0 0;font-size:13px;line-height:1.55;color:${C.muted};">${esc(nota)}</p>` : ""}
+${transaccional ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:22px;"><tr><td style="background-color:${C.alt};border-left:4px solid ${C.deep};padding:14px 16px;font-family:${FUENTE};font-size:14px;line-height:1.55;color:${C.deep};">${esc(CIERRE_CONFIRMACION).replace("OK", "<b>OK</b>")}</td></tr></table>` : ""}
 ${boton ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px;"><tr><td align="center" style="background-color:${C.deep};border-radius:999px;"><a href="${esc(urlBoton(botonUrl))}" style="display:inline-block;padding:13px 30px;font-family:${FUENTE};font-size:14px;font-weight:bold;color:#FFFFFF;text-decoration:none;">${esc(boton)}</a></td></tr></table>` : ''}
 <p style="margin:18px 0 0;font-size:14px;line-height:1.6;color:${C.muted};">Muchas gracias,</p>
 </td></tr>
@@ -167,17 +180,20 @@ ${boton ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0"
 <tr><td class="pie" lang="es" style="background-color:${C.dark};padding:22px 44px;font-family:${FUENTE};">
 <p style="margin:0;font-size:11px;line-height:1.6;color:${C.soft};">Equanima Securities S.A. es Agente de Liquidación y Compensación propio, Matrícula CNV N.º 191, y Agente de Colocación y Distribución Integral de FCI, Matrícula CNV N.º 197. Miembro de BYMA, A3 Mercados y MAV. Los valores negociables se registran en subcuentas comitentes a nombre de cada titular en Caja de Valores S.A.</p>
 <p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">Este mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.</p>
-<p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">Si no desean recibir más comunicaciones, respondan este mail con la palabra BAJA. · <a href="mailto:${MAIL_INFO}" style="color:#FFFFFF;">${MAIL_INFO}</a></p>
+<p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:${C.soft};">${transaccional ? "Este mail se envía a propósito de una operación de su cuenta comitente." : "Si no desean recibir más comunicaciones, respondan este mail con la palabra BAJA."} · <a href="mailto:${MAIL_INFO}" style="color:#FFFFFF;">${MAIL_INFO}</a></p>
 </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table></body></html>`;
 }
-const textoMail = ({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl }) => [
+const textoMail = ({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl, detalle, nota, transaccional }) => [
   segmento ? String(segmento).toUpperCase() : '', titulo, '', saludo, '', String(cuerpo || '').replace(/\*\*/g, '').trim(),
+  (detalle || []).filter(r => r && r.k && r.v).length ? '\n' + detalle.filter(r => r && r.k && r.v).map(r => `${r.k}: ${r.v}`).join('\n') : '',
+  nota ? `\n${nota}` : '',
+  transaccional ? `\n${CIERRE_CONFIRMACION}` : '',
   botonTexto ? `\n${limpiaLinea(botonTexto)}: ${urlBoton(botonUrl)}` : '',
   '\nMuchas gracias,\nEquipo Equanima Securities\nEquanima Securities S.A.\nALyC Propio CNV N.º 191 · ACyDI CNV N.º 197\nAlicia M. de Justo 140, 1B, CP1107 CABA, Argentina\nwww.equanimasecurities.com',
-  '\n--\nEste mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.\nSi no desean recibir más comunicaciones, respondan este mail con la palabra BAJA.',
+  `\n--\nEste mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.\n${transaccional ? 'Este mail se envía a propósito de una operación de su cuenta comitente.' : 'Si no desean recibir más comunicaciones, respondan este mail con la palabra BAJA.'}`,
 ].join('\n');
 
 // Los mails de Equanima se escriben siempre en plural: el saludo es "Estimados:" para todos.
@@ -248,7 +264,7 @@ function registrar(app, { requireAuth, comitentes }) {
   app.get('/api/mails/estado', requireAuth, soloAlyc, async (req, res) => {
     const c = cfg(); const d = await destinatarios();
     res.json({
-      ok: true, smtp: smtpListo(c), desde: c.from || null, ia: !!c.ia, masivo: c.masivo, lote: c.lote,
+      ok: true, smtp: smtpListo(c), desde: c.from || null, respuestas: c.replyTo || ((c.from.match(/<([^>]+)>/) || [])[1]) || c.user || '', ia: !!c.ia, masivo: c.masivo, lote: c.lote,
       faltan: [...(smtpListo(c) ? [] : ['MAIL_SMTP_HOST, MAIL_SMTP_USER, MAIL_SMTP_PASS y MAIL_FROM']), ...(c.ia ? [] : ['ANTHROPIC_API_KEY (para redactar con IA)'])],
       destinatarios: { enLista: d.filter(x => x.enLista && x.valido && !x.baja).length, hayLista: !!leerDifusion(), mails: d.length, validos: d.filter(x => x.valido && !x.baja).length, bajas: d.filter(x => x.baja).length, invalidos: d.filter(x => !x.valido).length },
     });
@@ -408,6 +424,85 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
   app.get('/api/mails/bajas', requireAuth, soloAlyc, async (req, res) => {
     const nombres = Object.fromEntries((await destinatarios()).map(d => [d.email, d.nombre]));
     res.json({ ok: true, bajas: [...leerBajas()].sort().map(email => ({ email, nombre: nombres[email] || '' })) });
+  });
+
+  // ---------- Confirmación de operaciones ----------
+  // Mail a UN cliente con el detalle de una operación (suscribir o rescatar un fondo, transferir a su cuenta bancaria, comprar o vender un
+  // activo) para que responda OK. Es un mail de servicio, no una difusión: no pasa por la lista de difusión ni por el envío masivo.
+  const fechaLarga = dias => new Date(Date.now() + dias * 86400000).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const filasDetalle = d =>(Array.isArray(d) ? d : []).map(r => ({ k: sinGuionLargo(limpiaLinea(r && (r.k || r.etiqueta))).slice(0, 60), v: sinGuionLargo(limpiaLinea(r && (r.v || r.valor))).slice(0, 220) })).filter(r => r.k && r.v).slice(0, 16);
+  const camposConf = b => ({ asunto: sinGuionLargo(limpiaLinea(b.asunto)), titulo: sinGuionLargo(limpiaLinea(b.titulo) || limpiaLinea(b.asunto)), cuerpo: sinGuionLargo(String(b.intro || "").trim()), detalle: filasDetalle(b.detalle), nota: sinGuionLargo(limpiaLinea(b.nota)).slice(0, 300), transaccional: true });
+
+  app.post('/api/mails/confirmacion/vista', requireAuth, soloAlyc, (req, res) => {
+    const datos = {};
+    Object.entries(IMAGENES).forEach(([cid, p]) => { if (fs.existsSync(p)) datos[cid] = 'data:image/png;base64,' + fs.readFileSync(p).toString('base64'); });
+    res.json({ ok: true, html: htmlMail({ ...camposConf(req.body || {}), saludo: 'Estimados:' }, cid => datos[cid] || '') });
+  });
+
+  app.post('/api/mails/confirmacion/redactar', requireAuth, soloAlyc, async (req, res) => {
+    const c = cfg();
+    if (!c.ia) return res.status(503).json({ ok: false, error: 'Falta ANTHROPIC_API_KEY en el .env para redactar con IA. Podés completar el detalle a mano.' });
+    const b = req.body || {}, instruccion = String(b.instruccion || '').trim().slice(0, 3000), tipo = limpiaLinea(b.tipo).slice(0, 60);
+    const cliente = limpiaLinea(b.cliente).slice(0, 120), cuenta = limpiaLinea(b.cuenta).slice(0, 20);
+    if (instruccion.length < 8) return res.status(400).json({ ok: false, error: 'Contá qué operación hay que confirmar: activo o fondo, monto o cantidad, fechas, cuenta de destino.' });
+    try {
+      const sistema = `Sos quien redacta en Equanima Securities S.A. (Agente de Liquidación y Compensación propio, CNV N.º 191) los mails con los que se le pide a un cliente que confirme una operación antes de cursarla: suscribir o rescatar un fondo, transferir fondos a su cuenta bancaria, comprar o vender un activo. El cliente confirma respondiendo OK al mail, así que el mail tiene que mostrar con claridad todos los datos de la operación.
+Voz:
+- Español rioplatense, SIEMPRE en plural: te dirigís al cliente como "ustedes" ("pueden", "tienen", "respondan"). Nunca uses "vos", "tenés", "podés" ni "usted"/"tú" en singular. Equanima habla en "nosotros".
+- Tono sobrio, concreto y profesional. Frases cortas. Sin emojis, sin signos de exclamación y sin superlativos.
+- Nunca uses el guion largo (—) ni el guion medio (–): usá punto, dos puntos, coma o paréntesis. Para rangos: "de 10 a 12".
+- Números en formato argentino, tal como vienen en lo que te pasan (punto de miles, coma decimal). No los reformatees ni los redondees.
+Reglas que no se rompen:
+- Solo usás datos que estén en lo que te pasan: nada de conocimiento propio, estimaciones ni "aproximadamente". Si hace falta un dato y no te lo dieron, escribí exactamente TBD en ese lugar.
+- No des recomendaciones de inversión ni prometas rendimientos o precios.
+- No incluyas saludo, despedida, firma ni pie legal. Tampoco escribas el pedido de confirmación ("respondan OK"): la plantilla lo agrega sola.
+Devolvé SOLO JSON válido con estas claves:
+{"asunto": "hasta 80 caracteres, con el tipo de operación y el activo o monto", "titulo": "Confirmación de ...", "intro": "una o dos oraciones que expliquen qué operación se les propone confirmar", "detalle": [{"etiqueta": "Cuenta comitente", "valor": "..."}], "nota": "una aclaración corta opcional (plazo de liquidación, horario) o vacío"}
+El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cuenta comitente, Operación, Activo o fondo, Cantidad o monto, Precio o valor de la cuotaparte, Moneda, Fecha de concertación, Fecha de liquidación, Cuenta bancaria de destino. Usá solo las filas que correspondan a lo que te pasan.`;
+      const r = await axios.post("https://api.anthropic.com/v1/messages", {
+        model: MODELO_IA, max_tokens: 1500, system: sistema,
+        messages: [{ role: "user", content: `Hoy es ${fechaLarga(0)} y mañana es ${fechaLarga(1)}. Si en los datos aparece "hoy" o "mañana", escribí la fecha completa con esas fechas; no inventes ninguna otra.\nCliente: ${cliente || "TBD"}. Cuenta comitente: ${cuenta || "TBD"}. Tipo de operación: ${tipo || "a definir"}.\nDatos de la operación que hay que informar: ${instruccion}` }],
+      }, { headers: { "x-api-key": c.ia, "anthropic-version": "2023-06-01", "content-type": "application/json", ...(c.iaEspacio ? { "anthropic-workspace-id": c.iaEspacio } : {}) }, timeout: 60000 });
+      const texto = ((r.data && r.data.content) || []).map(x => x.text || "").join("").trim();
+      const json = JSON.parse(texto.slice(texto.indexOf("{"), texto.lastIndexOf("}") + 1));
+      const out = camposConf({ asunto: String(json.asunto || "").slice(0, 100), titulo: json.titulo, intro: json.intro, detalle: json.detalle, nota: json.nota });
+      if (!out.asunto || !out.detalle.length) throw new Error("La IA no devolvió el asunto y el detalle de la operación");
+      if (cuenta && !out.detalle.some(x => /comitente/i.test(x.k))) out.detalle.unshift({ k: "Cuenta comitente", v: cuenta });
+      res.json({ ok: true, asunto: out.asunto.slice(0, 100), titulo: out.titulo.slice(0, 120), intro: out.cuerpo, detalle: out.detalle, nota: out.nota });
+    } catch (e) {
+      const det = e.response && e.response.data && (e.response.data.error && e.response.data.error.message || JSON.stringify(e.response.data));
+      res.status(502).json({ ok: false, error: 'No se pudo redactar con la IA: ' + String(det || e.message).slice(0, 200) });
+    }
+  });
+
+  app.post('/api/mails/confirmacion/enviar', requireAuth, soloAlyc, async (req, res) => {
+    const c = cfg();
+    if (!smtpListo(c)) return res.status(503).json({ ok: false, error: 'Falta configurar el servidor de correo en el .env.' });
+    const b = req.body || {}, mail = camposConf(b), a = String(b.a || "").trim().toLowerCase(), prueba = !!b.prueba;
+    if (!mailValido(a)) return res.status(400).json({ ok: false, error: 'Falta el mail del destinatario.' });
+    if (!mail.asunto || !mail.detalle.length) return res.status(400).json({ ok: false, error: 'Falta el asunto o el detalle de la operación.' });
+    if (/\bTBD\b/.test([mail.asunto, mail.titulo, mail.cuerpo, mail.nota, ...mail.detalle.map(x => x.v)].join(' '))) return res.status(400).json({ ok: false, error: 'El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar.' });
+    // Solo a mails de clientes (o, en la prueba, a quien se indique): no se manda una confirmación a una dirección cualquiera.
+    if (!prueba && !(await destinatarios()).some(x => x.email === a)) return res.status(400).json({ ok: false, error: "Ese mail no es de ningún cliente. Buscá al cliente y elegilo de la lista." });
+    const responder = mailValido(String(b.responder || "").trim().toLowerCase()) ? String(b.responder).trim().toLowerCase() : (c.replyTo || undefined);
+    const adjuntos = Object.entries(IMAGENES).filter(([, p]) => fs.existsSync(p)).map(([cid, p]) => ({ filename: cid + ".png", path: p, cid }));
+    try {
+      await transporte(c).sendMail({
+        from: c.from, to: a, bcc: !prueba && b.copia && responder ? responder : undefined, replyTo: responder,
+        subject: (prueba ? "[PRUEBA] " : "") + mail.asunto,
+        html: htmlMail({ ...mail, saludo: 'Estimados:' }), text: textoMail({ ...mail, saludo: 'Estimados:' }), attachments: adjuntos,
+        headers: { 'X-Equanima-Origen': 'posiciones-clientes', 'X-Equanima-Tipo': 'confirmacion-operacion' },
+      });
+      anotar({ ts: new Date().toISOString(), tipo: prueba ? 'confirmacion-prueba' : 'confirmacion', por: req.sesion.email, a, cuenta: limpiaLinea(b.cuenta), cliente: limpiaLinea(b.cliente), operacion: limpiaLinea(b.tipo), asunto: mail.asunto, respuestasA: responder || null });
+      res.json({ ok: true, enviado: a });
+    } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo enviar: ' + String(e.message).slice(0, 200) }); }
+  });
+
+  app.get('/api/mails/confirmaciones', requireAuth, soloAlyc, (req, res) => {
+    let lineas = [];
+    try { lineas = fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).slice(-4000); } catch (e) { /* sin log */ }
+    const rec = lineas.map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(x => x && x.tipo === 'confirmacion').slice(-15).reverse();
+    res.json({ ok: true, confirmaciones: rec });
   });
 
   app.get('/api/mails/envios', requireAuth, soloAlyc, (req, res) => {

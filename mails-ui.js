@@ -47,7 +47,7 @@ async function renderMails() {
       mlEnvios();
     } catch (err) { el.innerHTML += `<p class="mk-vacio">No se pudo cargar: ${mlEsc(err.message)}</p>`; return; }
   }
-  mlPintar();
+  if (ML.modo === "conf") mlPintarConf(); else mlPintar();
 }
 
 // Resultados del buscador: por nombre, mail, número de cuenta o manager.
@@ -72,6 +72,7 @@ function mlHtmlResultados() {
 }
 
 function mlPintar() {
+  if (ML.modo === "conf") return mlPintarConf();
   const el = document.getElementById("view-mails");
   const y = window.scrollY;
   const e = ML.estado, lista = mlLista();
@@ -83,6 +84,7 @@ function mlPintar() {
     <div class="mk-cab">
       <div><span class="mk-sup">PANEL ALYC</span><h1>Mails a clientes</h1><span class="mk-sub">Redactá con IA, mirá cómo queda, probalo en tu mail y enviá a los clientes de Equanima.</span></div>
     </div>
+    ${mlTabs()}
     ${e.faltan.length ? `<div class="mk-card" style="border-color:var(--accent)"><h3>FALTA CONFIGURAR</h3><p class="mk-nota" style="font-size:13px;margin:0">Cargá en el archivo <b>.env</b> de este servidor: ${e.faltan.map(mlEsc).join("; ")}. Después reiniciá el servidor. ${e.smtp ? "" : "Hasta entonces no se puede enviar, ni siquiera de prueba."}</p></div>` : ""}
     <div class="ml-grid">
       <div>
@@ -343,4 +345,153 @@ async function mlEnvios() {
   try { const j = await mlApi("envios"); if (j.ok) ML.envios = j.envios; } catch (e) { /* sin lista */ }
   clearTimeout(ML.pollTimer);
   if (ML.envios.some(x => x.estado === "enviando")) ML.pollTimer = setTimeout(async () => { await mlEnvios(); if (vistaActual === "mails" && !ML.confirmando) { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) mlPintar(); } }, 3000);
+}
+
+// ---------- Confirmar una operación con un cliente ----------
+// Un mail a UN cliente con el detalle de la operación (suscribir o rescatar un fondo, transferir a su banco, comprar o vender un activo)
+// para que responda OK. La IA arma el texto y el detalle a partir de lo que se le cuenta; el pedido de OK lo agrega la plantilla. Ver mails.js.
+const CF_TIPOS = ["Suscripción de fondo", "Rescate de fondo", "Transferencia a cuenta bancaria", "Compra de activo", "Venta de activo", "Otra operación"];
+const mlCfNuevo = () => ({ q: "", res: [], sel: null, cuenta: "", tipo: CF_TIPOS[0], instr: "", asunto: "", titulo: "", intro: "", detalleTxt: "", nota: "", responder: (ML.estado && ML.estado.respuestas) || "", copia: true, prueba: "", redactando: false, enviando: false, msg: "", msgOk: true, recientes: [], vistaTimer: null });
+
+function mlTabs() {
+  return `<div class="mk-pills" style="margin:0 0 16px"><button class="${ML.modo === "conf" ? "" : "on"}" onclick="mlModo('masivo')">Comunicados a clientes</button><button class="${ML.modo === "conf" ? "on" : ""}" onclick="mlModo('conf')">Confirmar una operación</button></div>`;
+}
+function mlModo(m) {
+  ML.modo = m;
+  if (m === "conf") { if (!ML.cf) ML.cf = mlCfNuevo(); mlCfRecientes(); mlPintarConf(); } else mlPintar();
+}
+
+// Detalle: una fila por línea, "Etiqueta: valor".
+const mlCfFilas = () => ML.cf.detalleTxt.split("\n").map(l => { const i = l.indexOf(":"); return i > 0 ? { k: l.slice(0, i).trim(), v: l.slice(i + 1).trim() } : null; }).filter(r => r && r.k && r.v);
+const mlCfMail = () => ({ asunto: ML.cf.asunto, titulo: ML.cf.titulo, intro: ML.cf.intro, detalle: mlCfFilas(), nota: ML.cf.nota });
+
+function mlCfHtmlResultados() {
+  const cf = ML.cf, q = mlNorm(cf.q).trim();
+  if (q.length < 2) return `<p class="mk-nota" style="margin:8px 0 0">Buscá por nombre, mail o número de cuenta.</p>`;
+  const partes = q.split(/\s+/);
+  const todos = (ML.dest || []).filter(x => x.valido).filter(x => { const p = mlNorm(x.nombre + " " + x.email + " " + x.cuentas.join(" ")); return partes.every(w => p.includes(w)); });
+  cf.res = todos.slice(0, 15);
+  if (!todos.length) return `<p class="mk-nota" style="margin:8px 0 0">No hay clientes con esa búsqueda.</p>`;
+  return `<div class="ml-res">${cf.res.map((x, i) => `<div class="ml-fila" style="cursor:pointer" onclick="mlCfElegir(${i})"><span class="ml-n">${mlEsc(x.nombre || "(sin nombre)")}</span><span class="mk-nota">${mlEsc(x.email)} · cta ${mlEsc(x.cuentas.slice(0, 3).join(", "))}${x.cuentas.length > 3 ? "…" : ""}</span></div>`).join("")}</div>${todos.length > 15 ? `<p class="mk-nota" style="margin:6px 0 0">Se muestran 15 de ${todos.length}: afiná la búsqueda.</p>` : ""}`;
+}
+function mlCfBuscar(v) { ML.cf.q = v; const r = document.getElementById("mlCfRes"); if (r) r.innerHTML = mlCfHtmlResultados(); }
+function mlCfElegir(i) { const x = ML.cf.res[i]; if (!x) return; ML.cf.sel = x; ML.cf.cuenta = x.cuentas[0] || ""; ML.cf.msg = ""; mlPintarConf(); }
+function mlCfCambiarCliente() { ML.cf.sel = null; ML.cf.cuenta = ""; mlPintarConf(); }
+
+function mlPintarConf() {
+  const el = document.getElementById("view-mails"), cf = ML.cf, e = ML.estado, y = window.scrollY, s = cf.sel;
+  const enBaja = s && s.baja;
+  el.innerHTML = `
+    <div class="mk-cab">
+      <div><span class="mk-sup">PANEL ALYC</span><h1>Mails a clientes</h1><span class="mk-sub">Confirmá una operación con el cliente: le llega el detalle y responde OK.</span></div>
+    </div>
+    ${mlTabs()}
+    ${e.smtp ? "" : `<div class="mk-card" style="border-color:var(--accent)"><h3>FALTA CONFIGURAR</h3><p class="mk-nota" style="font-size:13px;margin:0">Falta el servidor de correo en el .env: no se puede enviar.</p></div>`}
+    <div class="ml-grid">
+      <div>
+        <section class="mk-card">
+          <h3>1 · CLIENTE</h3>
+          ${s ? `<div class="ml-fila" style="border:1px solid var(--border);border-radius:var(--r)"><span class="ml-n">${mlEsc(s.nombre || "(sin nombre)")}</span><span class="mk-nota">${mlEsc(s.email)}</span><button class="ml-baja" onclick="mlCfCambiarCliente()">Cambiar</button></div>
+            ${s.cuentas.length > 1 ? `<div class="mk-pills" style="margin:10px 0 0"><span class="mk-nota">Cuenta comitente:</span><select onchange="ML.cf.cuenta=this.value; mlCfVista()" style="min-width:140px">${s.cuentas.map(c => `<option ${String(c) === String(cf.cuenta) ? "selected" : ""}>${mlEsc(c)}</option>`).join("")}</select></div>` : `<p class="mk-nota" style="margin:8px 0 0">Cuenta comitente ${mlEsc(cf.cuenta)}</p>`}
+            ${enBaja ? `<p class="neg" style="font-size:13px;margin:8px 0 0">Este cliente pidió la baja de las difusiones. Esto es un mail de una operación de su cuenta, no una difusión, pero tenelo presente.</p>` : ""}`
+          : `<input id="mlCfBusca" type="search" style="width:100%" placeholder="Nombre, mail o número de cuenta del cliente" value="${mlEsc(cf.q)}" oninput="mlCfBuscar(this.value)" autocomplete="off"><div id="mlCfRes">${mlCfHtmlResultados()}</div>`}
+        </section>
+        <section class="mk-card">
+          <h3>2 · QUÉ OPERACIÓN HAY QUE CONFIRMAR</h3>
+          <select id="mlCfTipo" style="width:100%;margin-bottom:10px" onchange="ML.cf.tipo=this.value">${CF_TIPOS.map(t => `<option ${t === cf.tipo ? "selected" : ""}>${t}</option>`).join("")}</select>
+          <textarea rows="4" placeholder="Contale a la IA los datos: ej. Suscribir $ 5.000.000 en el fondo Toronto Trust Ahorro clase A, se acredita mañana. / Vender 200 GGAL a mercado hoy. / Transferir USD 10.000 al CBU terminado en 4321 del Banco Galicia." oninput="ML.cf.instr=this.value">${mlEsc(cf.instr)}</textarea>
+          <div class="mk-pills" style="margin:10px 0 0"><button class="on" onclick="mlCfRedactar()" ${cf.redactando || !e.ia || !s ? "disabled" : ""}>${cf.redactando ? "Redactando…" : (cf.detalleTxt ? "Rehacer con IA" : "Redactar con IA")}</button>${!s ? `<span class="mk-nota">Elegí primero al cliente.</span>` : ""}${e.ia ? "" : `<span class="mk-nota">Sin la clave de IA podés completar el detalle a mano.</span>`}</div>
+          <p class="mk-nota" style="margin:8px 0 0">La IA usa solo los datos que le das; lo que falte queda como TBD y no te deja enviar hasta completarlo.</p>
+        </section>
+        <section class="mk-card">
+          <h3>3 · EL MAIL</h3>
+          <input type="text" style="width:100%;margin-bottom:10px" placeholder="Asunto" maxlength="100" value="${mlEsc(cf.asunto)}" oninput="ML.cf.asunto=this.value; mlCfVista()">
+          <input type="text" style="width:100%;margin-bottom:10px" placeholder="Título dentro del mail (ej. Confirmación de suscripción)" maxlength="120" value="${mlEsc(cf.titulo)}" oninput="ML.cf.titulo=this.value; mlCfVista()">
+          <textarea rows="3" placeholder="Una o dos oraciones que expliquen qué operación se les propone confirmar." oninput="ML.cf.intro=this.value; mlCfVista()">${mlEsc(cf.intro)}</textarea>
+          <textarea rows="9" style="margin-top:10px;font-family:var(--mono, monospace);font-size:13px" placeholder="Detalle, una fila por línea con el formato Etiqueta: valor&#10;Cuenta comitente: 1374&#10;Operación: Suscripción de fondo&#10;Fondo: Toronto Trust Ahorro clase A&#10;Monto: $ 5.000.000" oninput="ML.cf.detalleTxt=this.value; mlCfVista()">${mlEsc(cf.detalleTxt)}</textarea>
+          <input type="text" style="width:100%;margin-top:10px" placeholder="Aclaración corta (opcional): plazo de liquidación, horario…" maxlength="300" value="${mlEsc(cf.nota)}" oninput="ML.cf.nota=this.value; mlCfVista()">
+          <p class="mk-nota">Al final del mail la plantilla agrega sola el pedido: "Respondan este mail con la palabra OK. Si algún dato no es correcto, respondan indicándolo y no la cursaremos."</p>
+        </section>
+        <section class="mk-card">
+          <h3>4 · ENVIAR</h3>
+          ${cf.msg ? `<p class="${cf.msgOk ? "pos" : "neg"}" style="margin:0 0 10px;font-size:13px">${mlEsc(cf.msg)}</p>` : ""}
+          <div class="mk-pills" style="margin-bottom:6px"><span class="mk-nota">Las respuestas llegan a:</span><input type="email" placeholder="tu mail" value="${mlEsc(cf.responder)}" oninput="ML.cf.responder=this.value" style="min-width:260px"></div>
+          <label class="ml-chk" style="margin:0 0 14px"><input type="checkbox" ${cf.copia ? "checked" : ""} onchange="ML.cf.copia=this.checked"> Mandarme una copia oculta de lo que envío (queda de constancia en tu casilla)</label>
+          <div class="mk-pills" style="margin-bottom:6px"><input type="email" placeholder="Tu mail para la prueba" value="${mlEsc(cf.prueba)}" oninput="ML.cf.prueba=this.value" style="min-width:250px"><button onclick="mlCfProbar()" ${e.smtp ? "" : "disabled"}>Enviar prueba</button></div>
+          <p class="mk-nota" style="margin:0 0 14px">La prueba sale solo a esa dirección, marcada [PRUEBA].</p>
+          <button class="btn-primary" onclick="mlCfEnviar()" ${e.smtp && s && !cf.enviando ? "" : "disabled"}>${cf.enviando ? "Enviando…" : (s ? `Enviar a ${mlEsc(s.nombre || s.email)}` : "Elegí un cliente")}</button>
+          <p class="mk-nota" style="margin:8px 0 0">La confirmación llega a su mail y su OK vuelve por respuesta a tu casilla: esta página no lo registra.</p>
+        </section>
+        ${cf.recientes.length ? `<section class="mk-card"><h3>CONFIRMACIONES ENVIADAS RECIENTEMENTE</h3><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Cuenta</th><th>Operación</th><th>Asunto</th></tr></thead><tbody>${cf.recientes.map(x => `<tr><td>${new Date(x.ts).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}</td><td>${mlEsc(x.cliente || x.a)}</td><td>${mlEsc(x.cuenta || "")}</td><td>${mlEsc(x.operacion || "")}</td><td>${mlEsc(x.asunto)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+      </div>
+      <div class="ml-vista"><section class="mk-card" style="position:sticky;top:12px"><h3>ASÍ LO VA A VER EL CLIENTE</h3><iframe id="mlCfFrame" title="Vista previa" sandbox="" style="width:100%;height:720px;border:1px solid var(--border);background:#edf1f4"></iframe></section></div>
+    </div>`;
+  window.scrollTo(0, y);
+  mlCfVista(true);
+}
+
+function mlCfVista(ya) {
+  clearTimeout(ML.cf.vistaTimer);
+  ML.cf.vistaTimer = setTimeout(async () => {
+    const f = document.getElementById("mlCfFrame"); if (!f) return;
+    try {
+      const m = mlCfMail();
+      if (!m.asunto && !m.titulo) m.titulo = "Confirmación de operación";
+      if (!m.intro) m.intro = "Acá va la explicación de la operación que se les propone confirmar.";
+      if (!m.detalle.length) m.detalle = [{ k: "Cuenta comitente", v: ML.cf.cuenta || "0000" }, { k: "Operación", v: "A completar" }];
+      const j = await mlApi("confirmacion/vista", m); if (j.ok) f.srcdoc = j.html;
+    } catch (e) { /* sin vista */ }
+  }, ya ? 0 : 450);
+}
+
+async function mlCfRecientes() {
+  try { const j = await mlApi("confirmaciones"); if (j.ok) { ML.cf.recientes = j.confirmaciones; if (ML.modo === "conf" && !document.activeElement.matches("input,textarea,select")) mlPintarConf(); } } catch (e) { /* sin lista */ }
+}
+
+async function mlCfRedactar() {
+  const cf = ML.cf; cf.redactando = true; cf.msg = ""; mlPintarConf();
+  try {
+    const j = await mlApi("confirmacion/redactar", { tipo: cf.tipo, instruccion: cf.instr, cliente: cf.sel && cf.sel.nombre, cuenta: cf.cuenta });
+    if (j.ok) {
+      cf.asunto = j.asunto; cf.titulo = j.titulo; cf.intro = j.intro; cf.nota = j.nota || ""; cf.detalleTxt = j.detalle.map(r => `${r.k}: ${r.v}`).join("\n");
+      cf.msg = /\bTBD\b/.test(cf.asunto + cf.titulo + cf.intro + cf.detalleTxt + cf.nota) ? "Listo el borrador, pero hay datos marcados TBD que faltan: completalos antes de enviar." : "Listo el borrador. Revisalo contra lo que acordaste con el cliente antes de enviar."; cf.msgOk = true;
+    } else { cf.msg = j.error; cf.msgOk = false; }
+  } catch (e) { cf.msg = "No se pudo redactar: " + e.message; cf.msgOk = false; }
+  cf.redactando = false; mlPintarConf();
+}
+
+function mlCfControl(prueba) {
+  const cf = ML.cf, m = mlCfMail();
+  if (!m.asunto.trim() || !m.detalle.length) return "Falta el asunto o el detalle de la operación (una fila por línea con el formato Etiqueta: valor).";
+  if (/\bTBD\b/.test([m.asunto, m.titulo, m.intro, m.nota, ...m.detalle.map(r => r.v)].join(" "))) return "El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar.";
+  if (cf.responder.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cf.responder.trim())) return "El mail donde querés recibir las respuestas no es válido.";
+  return "";
+}
+
+async function mlCfProbar() {
+  const cf = ML.cf, err = mlCfControl(true);
+  if (err) { cf.msg = err; cf.msgOk = false; return mlPintarConf(); }
+  try {
+    const j = await mlApi("confirmacion/enviar", { ...mlCfMail(), a: cf.prueba, prueba: true, responder: cf.responder, cliente: cf.sel && cf.sel.nombre, cuenta: cf.cuenta, tipo: cf.tipo });
+    cf.msg = j.ok ? `Prueba enviada a ${j.enviado}. Revisá la bandeja de entrada (y el spam).` : j.error; cf.msgOk = !!j.ok;
+  } catch (e) { cf.msg = "No se pudo enviar la prueba: " + e.message; cf.msgOk = false; }
+  mlPintarConf();
+}
+
+async function mlCfEnviar() {
+  const cf = ML.cf, s = cf.sel, err = mlCfControl(false);
+  if (!s) return;
+  if (err) { cf.msg = err; cf.msgOk = false; return mlPintarConf(); }
+  if (!confirm(`Vas a enviar "${cf.asunto}" a ${s.nombre || s.email} (${s.email}) para que confirme la operación. ¿Enviar?`)) return;
+  cf.enviando = true; cf.msg = ""; mlPintarConf();
+  try {
+    const j = await mlApi("confirmacion/enviar", { ...mlCfMail(), a: s.email, responder: cf.responder, copia: cf.copia, cliente: s.nombre, cuenta: cf.cuenta, tipo: cf.tipo });
+    if (j.ok) {
+      const aviso = `Confirmación enviada a ${s.nombre || s.email} (${j.enviado}). Cuando responda OK te llega a ${cf.responder || "la casilla de respuestas"}.`;
+      const keep = { responder: cf.responder, copia: cf.copia, prueba: cf.prueba, tipo: cf.tipo };
+      ML.cf = { ...mlCfNuevo(), ...keep, msg: aviso, msgOk: true };
+      mlCfRecientes();
+    } else { cf.msg = j.error; cf.msgOk = false; }
+  } catch (e) { cf.msg = "No se pudo enviar: " + e.message; cf.msgOk = false; }
+  ML.cf.enviando = false; mlPintarConf();
 }
