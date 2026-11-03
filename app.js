@@ -1284,6 +1284,38 @@ async function pulsoCuenta() {
 }
 setInterval(pulsoCuenta, 20000);
 
+// ---------- Precios al día en todas las pantallas ----------
+// La cuenta que se mira se actualiza sola cada 20 s (pulso). Las demás las mantiene al día el servidor (cada cuenta se vuelve a pedir a
+// Gallo cada ~40 minutos), pero la página las traía una sola vez al entrar y los precios de Inicio, Posiciones y las tablas quedaban
+// fijos hasta recargar. Cada 2 minutos se vuelven a traer todas y se repinta la pantalla si alguna cambió.
+const VISTAS_DE_DATOS = ["alyc", "inicio", "general", "dashboardCliente", "posiciones", "rendimiento", "cauciones", "carry", "comitentes", "calendario"];
+const firmaGeneral = lista => (lista || []).map(c => c.id + ":" + (c.actualizado || 0) + ":" + Math.round(c.totalPortfolio || 0)).join("|");
+let refrescoGeneralEnVuelo = false;
+function pintarFrescura() {
+  const el = document.getElementById("userBadge");
+  if (!el || !LIVE_CLIENTES || !sesion) return;
+  const ts = LIVE_CLIENTES.map(c => (typeof c.actualizado === "number" ? c.actualizado : Date.parse(c.actualizado))).filter(t => t > 0).sort((a, b) => a - b);
+  const hora = t => new Date(t).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+  if (el.dataset.base === undefined) el.dataset.base = el.textContent;
+  el.textContent = el.dataset.base + (ts.length ? ` · precios de Gallo ${ts.length > 1 && hora(ts[0]) !== hora(ts[ts.length - 1]) ? hora(ts[0]) + " a " + hora(ts[ts.length - 1]) : hora(ts[ts.length - 1])}` : "");
+  el.title = "Hora en que se trajo de Gallo la posición de las cuentas (la más vieja y la más nueva). Se renueva sola cada 2 minutos.";
+}
+async function refrescarPrecios() {
+  if (!sesion || !sesion.token || !LIVE_CLIENTES || document.hidden || refrescoGeneralEnVuelo) return;
+  refrescoGeneralEnVuelo = true;
+  try {
+    const antes = firmaGeneral(LIVE_CLIENTES);
+    await cargarComitentesLive(sesion.token);
+    pintarFrescura();
+    if (firmaGeneral(LIVE_CLIENTES) === antes) return;
+    const editando = document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (editando) return; // los datos ya quedaron; se ven en el próximo repintado
+    if (clienteVista.id) renderCliente(); else if (VISTAS_DE_DATOS.includes(vistaActual)) render();
+  } catch (e) { /* sin red: se reintenta en la próxima pasada */ }
+  finally { refrescoGeneralEnVuelo = false; }
+}
+setInterval(refrescarPrecios, 120000);
+
 // ---------- Login ----------
 // Dos modos, elegidos automáticamente según si el backend (servidor.js) está corriendo:
 //  - LIVE: hay backend local conectado a Gallo/EGWS. El email se valida en vivo contra
@@ -1428,7 +1460,10 @@ function init() {
     fijo.style.display = "inline";
   }
 
-  document.getElementById("userBadge").textContent = (LIVE_CLIENTES ? "🟢 En vivo (Gallo) — " : "⚪ Modo demo — ") + sesion.email + (sesion.perfilNombre ? " · mirando como " + sesion.perfilNombre : "");
+  const badge = document.getElementById("userBadge");
+  badge.dataset.base = (LIVE_CLIENTES ? "🟢 En vivo (Gallo) — " : "⚪ Modo demo — ") + sesion.email + (sesion.perfilNombre ? " · mirando como " + sesion.perfilNombre : "");
+  badge.textContent = badge.dataset.base;
+  pintarFrescura();
   if (sesion.rolReal === "alyc") {
     const bp = document.getElementById("btnCambiarPerfil");
     bp.style.display = "block";
