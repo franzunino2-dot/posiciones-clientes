@@ -4,8 +4,19 @@
 //
 // El valor al final sale de Gallo. El valor al inicio se reconstruye hacia atrás desde la posición actual:
 // a las cantidades y al efectivo de hoy se les deshacen los movimientos del historial posteriores a esa fecha,
-// y las tenencias se valúan con el cierre de ese día (data912) o, si no hay serie, con el último precio
-// operado por los clientes de Equanima en esa especie. Lo que no tiene precio queda al precio de hoy y se avisa.
+// y las tenencias se valúan con el CIERRE DE ESA RUEDA. El cierre sale, en este orden:
+//
+//   1. **BYMA**, que es el mercado donde se opera: su cierre ES el precio de la rueda.
+//   2. data912, de respaldo (no tiene los CEDEARs nuevos).
+//   3. el último precio operado por un cliente de Equanima — ver abajo por qué es el último recurso.
+//   4. el precio de HOY, y ahí la pantalla avisa.
+//
+// El paso 3 no es un cierre y hay que leerlo así: es una operación INTRADÍA, con comisiones y
+// derechos adentro (sale de importe ÷ cantidad), y puede ser de hasta 120 días antes. Medido el
+// 03/11/2026 sobre los cuatro CEDEARs de la cuenta 1234, contra el cierre real del 02/11: quedó
+// +6,4% (INTC), +7,5% (IREN), +13,7% (NBIS) y +4,7% (SNDK) — los cuatro para el mismo lado.
+// Como además ese paso NO marca `estimadas`, la pantalla no avisaba nada: un día de +4,91
+// millones se mostraba como −198.620 y el número parecía exacto.
 
 const { tipoDe, FUTUROS } = require('./historial');
 const mercado = require('./mercado');
@@ -114,18 +125,54 @@ function crearPL({ historial, leerPortafolios, cronogramaDe }) {
       series[t] = s;
     }));
 
+    // El factor lleva el precio de la RUEDA a la unidad en la que Gallo informa la tenencia: un
+    // bono cotiza POR 100 VN (factor 0,01) y un CEDEAR o una acción por unidad (factor 1). Sale de
+    // la propia posición —importe ÷ (cantidad × precio)— y si no, de una operación del libro.
+    // Sin él, AL30 a 84.920 por 1.009.763 nominales valuaba 85 MIL MILLONES en vez de 857
+    // millones: la cuenta 1000 daba -56.426.276.745 de resultado en un día.
+    const factorDe = t => {
+      const e = hold[t];
+      if (e && e.factor) return e.factor;
+      const ult = ultimoOperado(t, hoy);
+      return ult && ult.p ? factorCercano(ult.u / ult.p) : null;
+    };
+
+    // Cierres de BYMA para las fechas que se valúan. Se piden las dos ventanas de 30 días que
+    // terminan en el inicio y en el final del período: una por ticker y después queda cacheado.
+    const byma = {};
+    await Promise.all([...tickers].map(async t => {
+      const partes = await Promise.all([...new Set([d1, d2 > hoy ? hoy : d2])].map(f => mercado.cierresBYMA(t, f)));
+      const cierre = Object.assign({}, ...partes.filter(Boolean).map(x => x.cierre));
+      const fechas = Object.keys(cierre).sort();
+      if (!fechas.length) return;
+      // Sanidad de unidad: el último cierre tiene que parecerse al precio que informa Gallo. Es
+      // el mismo control que ya se le hace a data912 — sin él, una especie en otra unidad valuaría
+      // la cartera por 100.
+      // El precio que informa Gallo está en la MISMA unidad que el cierre de BYMA (los dos por 100
+      // VN en un bono), así que el cociente se compara directo. El factor se chequea aparte: sin
+      // factor conocido la especie no se valúa por ningún camino.
+      const e = hold[t];
+      if (e && e.q && e.precio && factorDe(t) && dias(fechas[fechas.length - 1], hoy) <= 7) {
+        const r = cierre[fechas[fechas.length - 1]] / e.precio;
+        if (!(r > 0.75 && r < 1.33)) return;
+      }
+      byma[t] = { fechas, cierre };
+    }));
+
     const estimadas = {}; // especie -> cómo se valuó cuando no hubo precio propio
     function unidadEn(t, d) {
       const e = hold[t];
-      // 1) cierre de la serie × factor
+      const factor = factorDe(t);
+      // 1) el cierre de BYMA, que es la rueda de esa especie en ese día
+      const b = byma[t];
+      if (b && factor) { const c = mercado.cierreEn(b, d); if (c && dias(c.fecha, d) <= 7) return { v: c.precio * factor, fuente: 'byma' }; }
+      // 2) cierre de la serie de data912 × factor
       const s = series[t];
-      let factor = e && e.factor;
-      if (!factor) { const ult = ultimoOperado(t, hoy); if (ult && ult.p) factor = factorCercano(ult.u / ult.p); }
       if (s && factor) { const c = mercado.cierreEn(s, d); if (c && dias(c.fecha, d) <= 7) return { v: c.precio * factor, fuente: 'serie' }; }
-      // 2) último precio operado por los clientes
+      // 3) último precio operado por los clientes: NO es un cierre (ver arriba)
       const op = ultimoOperado(t, d);
       if (op && dias(op.f, d) <= 120) return { v: op.mon === 'USD' ? op.u * mepDia(d) : op.u, fuente: 'operado' };
-      // 3) el precio de hoy
+      // 4) el precio de hoy
       if (e && e.q) { estimadas[t] = true; return { v: e.imp / e.q, fuente: 'actual' }; }
       return { v: 0, fuente: 'sin precio' };
     }

@@ -1,6 +1,6 @@
 // Datos de mercado para calcular el resultado por período:
 //   · dólar MEP diario (argentinadatos.com)
-//   · cierres diarios por especie (data912.com: acciones, cedears y bonos)
+//   · cierres diarios por especie: **BYMA primero**, data912 de respaldo
 // Todo se guarda en mercado/ (gitignored) para no pedirlo de nuevo en cada consulta.
 
 const fs = require('fs');
@@ -40,6 +40,60 @@ function mepEn(serie, fecha) {
   let ult = serie.orden[0];
   for (const f of serie.orden) { if (f <= fecha) ult = f; else break; }
   return serie.dias[ult];
+}
+
+// ---------- Cierres diarios de BYMA ----------
+// BYMA es el mercado donde se operan estas especies, así que su cierre ES el precio de la rueda.
+//
+// Por qué va primero (medido el 03/11/2026, cuenta 1234): data912 **no tiene** los CEDEARs nuevos
+// —IREN, NBIS y SNDK— y sin serie el valor al inicio del período caía a "lo último que operó un
+// cliente de Equanima", que es un precio INTRADÍA y con comisiones adentro: quedó entre 4,7% y
+// 13,7% POR ENCIMA del cierre real. Con la cartera valuada 5,36 millones de más al inicio, un día
+// de +4,91 millones salía en pantalla como **−198.620**. BYMA devuelve los cierres exactos del
+// homebroker al peso (INTC 19.860 · IREN 3.040 · NBIS 8.665 · SNDK 10.450 al 02/11).
+//
+// POST /bnown/seriesHistoricas/especies, `symbol` en SINGULAR. No tiene tope de antigüedad; el
+// único límite es que cada pedido abarque 30 días o menos (el sitio lo valida con
+// "interval_thirty_days"). `homogeneous: "0"` es la serie que OPERÓ: la homogénea resta hacia
+// atrás los pagos posteriores y se reescribe cada vez que el papel paga, así que para valuar una
+// tenencia a una fecha da un precio que nunca existió.
+const BYMA_SERIES = 'https://open.bymadata.com.ar/vanoms-be-core/rest/api/bymadata/free/bnown/seriesHistoricas/especies';
+const BYMA_HEADERS = {
+  'Content-Type': 'application/json', Accept: 'application/json, text/plain, */*',
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
+  Referer: 'https://open.bymadata.com.ar/', Origin: 'https://open.bymadata.com.ar',
+};
+const BYMA_VENTANA = 30;                   // tope del endpoint, en días corridos
+const bymaAgent = new (require("https").Agent)({ rejectUnauthorized: false });
+const masDias = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+
+// Cierres de una especie en la ventana de 30 días que termina en `hasta`. Lo que ya vino queda
+// cacheado por ticker y las ventanas se acumulan: pedir otro período no vuelve a bajar lo mismo.
+async function cierresBYMA(ticker, hasta) {
+  const t = String(ticker || '').trim().toUpperCase();
+  if (!t || /[^A-Z0-9.]/.test(t) || !/^\d{4}-\d{2}-\d{2}$/.test(String(hasta || ''))) return null;
+  const archivo = 'by_' + t.replace(/[^A-Z0-9]/g, '_') + '.json';
+  const g = leer(archivo) || { cierre: {}, rangos: {} };
+  g.cierre = g.cierre || {}; g.rangos = g.rangos || {};
+  const desde = masDias(hasta, -BYMA_VENTANA), clave = desde + "|" + hasta;
+  // Una ventana que ya se pidió no se vuelve a pedir mientras siga vigente — tampoco si vino
+  // vacía: "BYMA no tiene esta especie" es una respuesta y se respeta por un rato.
+  if (!(g.rangos[clave] && Date.now() - g.rangos[clave] < VIGENCIA_MS)) {
+    try {
+      const r = await axios.post(BYMA_SERIES,
+        { symbol: t, maturity: '2', fromDate: desde, toDate: hasta, homogeneous: '0', period: '1' },
+        { headers: BYMA_HEADERS, timeout: 20000, httpsAgent: bymaAgent });
+      ((r.data && r.data.data) || []).forEach(x => {
+        const f = String(x.fecha || '').slice(0, 10), c = Number(x.precioCierre);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(f) && c > 0) g.cierre[f] = c;
+      });
+      g.rangos[clave] = Date.now();
+      g.ts = Date.now();
+      guardar(archivo, g);
+    } catch (e) { /* sin BYMA queda lo cacheado, y después data912 */ }
+  }
+  const fechas = Object.keys(g.cierre).sort();
+  return fechas.length ? { fechas, cierre: g.cierre } : null;
 }
 
 // ---------- Cierres diarios por especie ----------
@@ -96,4 +150,4 @@ function cierreEn(serie, fecha) {
   return { fecha: f, precio: serie.cierre[f] };
 }
 
-module.exports = { mepSerie, mepEn, cierresDe, cierreEn };
+module.exports = { mepSerie, mepEn, cierresDe, cierresBYMA, cierreEn };
