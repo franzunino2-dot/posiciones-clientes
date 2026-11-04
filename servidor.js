@@ -211,6 +211,9 @@ function tcDolaresGlobal(portafolio) {
   return g;
 }
 
+// Códigos de compra del libro: paridad y senebi MEP salen de la cuenta en dólares MEP; los cable, de la de dólares cable.
+const COMPRA_MEP = new Set(['CPU$', 'CRCM', 'CBLP', 'CTRP']), COMPRA_CABLE = new Set(['CPUC', 'CNGC', 'CBLO']);
+
 function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
   const costosCuenta = historial.costosDe(cod) || {};
   const p = portafolio[cod] || { activos: [], resumen: {} };
@@ -265,7 +268,25 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
   // 87.400 = USD 57 x 1.532). Se pasan a USD con el mismo tipo de cambio que usa la app para
   // volver a pesos, así el total en pesos coincide exactamente con el importe que informa Gallo.
   const esUsd = a => /usd/i.test(a.tipoActivo || '') && a.ticker;
-  const esCable = a => !/mep/i.test(a.tipoActivo || '');
+  // Gallo etiqueta casi todas las ONs como "USD" a secas aunque se hayan comprado con dólar MEP, así que la etiqueta no alcanza para saber
+  // en qué dólar está la posición. Se mira cómo se compró (compra paridad / senebi MEP contra compra cable); si no hay compras en el
+  // historial (ingresó por transferencia) manda la etiqueta de Gallo, salvo las ONs, que en la práctica son casi todas MEP.
+  let libroUsd = null;
+  const monedaCompra = ticker => {
+    const u = { MEP: 0, CABLE: 0 };
+    if (!libroUsd) libroUsd = (historial.crudoDe(cod) || {}).usd || [];
+    libroUsd.forEach(x => {
+      if (x.t !== ticker || !(x.q > 0)) return;
+      if (COMPRA_MEP.has(x.c)) u.MEP += x.q; else if (COMPRA_CABLE.has(x.c)) u.CABLE += x.q;
+    });
+    return u.MEP === u.CABLE ? null : (u.MEP > u.CABLE ? 'MEP' : 'CABLE');
+  };
+  const esCable = a => {
+    const m = monedaCompra(a.ticker);
+    if (m) return m === 'CABLE';
+    if (/mep/i.test(a.tipoActivo || '')) return false;
+    return !/obligaciones negociables/i.test(a.tipoActivo || '');
+  };
   const detalleDolares = activos.filter(esUsd).map(a => {
     const d = conFactor(a);
     d.cable = esCable(a);
