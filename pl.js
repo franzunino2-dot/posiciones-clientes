@@ -257,7 +257,9 @@ function crearPL({ historial, leerPortafolios, cronogramaDe }) {
     const grupo = pred => filas.filter(x => en(x) && x.i && pred(x)).reduce((a, x) => { const v = valor(x); return { ars: a.ars + v.ars, usd: a.usd + v.usd }; }, { ars: 0, usd: 0 });
     const cobros = grupo(x => x.c === 'DIV' || x.c === 'RTA');
     // Intereses de caución: lo que se movió en las patas del período más el cambio del capital abierto (el capital que entra y sale no es resultado).
-    const intCau = grupo(x => INTERESES.has(x.c));
+    // Todo a un mismo tipo de cambio (el del final del período): si las patas y el capital abierto se pasan a pesos con cambios distintos,
+    // lo que se mueve el dólar entre un día y otro aparece como interés (una cuenta colocadora de 40.000 USD mostraba -253.000 pesos).
+    const intCau = filas.filter(x => en(x) && x.i && INTERESES.has(x.c)).reduce((r, x) => (x.mon === 'ARS' ? { ars: r.ars + x.i, usd: r.usd + x.i / v2.tc } : { ars: r.ars + x.i * v2.tc, usd: r.usd + x.i }), { ars: 0, usd: 0 });
     const dAb = (a, b) => ({ ars: a.ars - b.ars, usd: a.usd - b.usd });
     const cambioAb = dAb(v2.ab, v1.ab);
     const intereses = { ars: intCau.ars + cambioAb.ars + cambioAb.usd * v2.tc, usd: intCau.usd + cambioAb.usd + cambioAb.ars / v2.tc };
