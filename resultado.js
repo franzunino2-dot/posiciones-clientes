@@ -79,7 +79,7 @@ function dibujarPL() {
       ["Intereses de caución", dg.intereses, "Neto de intereses ganados y pagados"],
       ["Gastos y bonificaciones", dg.gastos, "Derechos, retenciones, bonificaciones y créditos"],
       ["Cambio en lo no realizado", dg.noRealizado, "Variación de precios de la tenencia"],
-    ];
+    ].filter(f => f[0] !== "Intereses de caución" || Math.abs(f[1]) >= (usd ? 0.005 : 0.5)); // sin caución en el período no se muestra la línea
     cuerpo = `
       <div class="pl-grande">
         <div><span class="pl-etq">Resultado</span><div class="pl-valor ${col(r.resultado)}">${signo(r.resultado)}${m(r.resultado)}</div>
