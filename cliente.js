@@ -551,16 +551,16 @@ function cvRendimiento(cli) {
     return `<tr>
       <td><b>${esc(g.ticker)}</b></td><td>${g.moneda === "USD" ? "USD" : "ARS"}</td><td class="n">${fmtMoney(g.cantidad, 0)}</td>
       <td class="nw">${g.apertura ? rendDmy(g.apertura) : "—"}</td><td class="nw">${rendDmy(g.fecha)}</td><td class="n">${d === null ? "—" : d}</td>
-      <td class="n">${sim}${fmtMoney(costo, g.moneda === "USD" ? 2 : 0)}</td><td class="n">${sim}${fmtMoney(parseFloat(g.ventaRescate) || 0, g.moneda === "USD" ? 2 : 0)}</td>
+      <td class="n">${sim}${fmtMoney(precioDe(g, "precioCompra", "costo"), 2)}</td><td class="n">${sim}${fmtMoney(precioDe(g, "precioVenta", "ventaRescate"), 2)}</td>
       <td class="n ${clase(pnl)}"><b>${sg(pnl)}${sim}${fmtMoney(pnl, g.moneda === "USD" ? 2 : 0)}</b></td>
       <td class="n ${clase(pnl)}">${costo ? sg(pnl) + fmtPct(pnl / costo * 100) : "—"}</td></tr>`;
   }).join("");
   const tabla = cvTarjeta(`Operaciones cerradas · ${rotulo}`, trades.length ? `
     <div class="cv-tabla"><table>
-      <thead><tr><th>Activo</th><th>Mon.</th><th class="n">Cantidad</th><th>Apertura</th><th>Cierre</th><th class="n">Días</th><th class="n">Costo</th><th class="n">Venta</th><th class="n">Resultado</th><th class="n">%</th></tr></thead>
+      <thead><tr><th>Activo</th><th>Mon.</th><th class="n">Cantidad</th><th>Apertura</th><th>Cierre</th><th class="n">Días</th><th class="n">Precio de compra</th><th class="n">Precio de venta</th><th class="n">Resultado</th><th class="n">%</th></tr></thead>
       <tbody>${filas}</tbody>
     </table></div>
-    <p class="cv-nota">Cada fila es una venta. Apertura = fecha de la primera compra de esa posición; el costo es el promedio ponderado de lo comprado hasta la venta. Solo incluye resultados realizados (posiciones cerradas); lo no realizado está en Portafolio.${trades.length > 500 ? ` Se muestran las 500 más recientes de ${trades.length}.` : ""}</p>`
+    <p class="cv-nota">Cada fila es una venta. Apertura = fecha de la primera compra de esa posición; el precio de compra es el promedio ponderado de lo comprado hasta la venta. Solo incluye resultados realizados (posiciones cerradas); lo no realizado está en Portafolio.${trades.length > 500 ? ` Se muestran las 500 más recientes de ${trades.length}.` : ""}</p>`
     : `<p class="cv-vacio">No hay operaciones cerradas entre ${rotulo}.</p>`);
 
   return `${controles}<div class="cv-grid cv-grid3">${kpis}</div>${rendTarjetas(cli.id, trades, desde, hasta, "c")}${grafico}${rendHtmlFlujos(cli.id, trades, desde, hasta, "c")}${tabla}`;

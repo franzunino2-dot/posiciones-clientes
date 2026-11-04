@@ -909,6 +909,13 @@ function renderRendimiento(cli) {
   }
 }
 
+// Precio por unidad de una operación cerrada: el que trae la fila (en la convención del mercado) o, si no lo trae, el total sobre la cantidad.
+function precioDe(g, campo, total) {
+  const v = parseFloat(g[campo]);
+  if (isFinite(v) && v > 0) return v;
+  const q = parseFloat(g.cantidad) || 0;
+  return q ? (parseFloat(g[total]) || 0) / q : 0;
+}
 // Operaciones cerradas del período: cuándo se abrió la posición, cuándo se cerró y cuánto se ganó o perdió.
 function rendTablaTrades(trades, desde, hasta) {
   const rotulo = desde ? `${rendDmy(desde)} al ${rendDmy(hasta)}` : `hasta el ${rendDmy(hasta)}`;
@@ -924,8 +931,8 @@ function rendTablaTrades(trades, desde, hasta) {
       <td>${g.apertura ? rendDmy(g.apertura) : '<span class="muted" title="Compra anterior al historial cargado">—</span>'}</td>
       <td>${rendDmy(g.fecha)}</td>
       <td>${d === null ? "—" : d}</td>
-      <td>${sim} ${fmtMoney(costo)}</td>
-      <td>${sim} ${fmtMoney(parseFloat(g.ventaRescate) || 0)}</td>
+      <td>${sim} ${fmtMoney(precioDe(g, "precioCompra", "costo"), 2)}</td>
+      <td>${sim} ${fmtMoney(precioDe(g, "precioVenta", "ventaRescate"), 2)}</td>
       <td class="${pnl < 0 ? "neg" : "pos"}"><b>${pnl > 0 ? "+" : ""}${sim} ${fmtMoney(pnl)}</b></td>
       <td class="${pnl < 0 ? "neg" : "pos"}">${costo ? (pnl > 0 ? "+" : "") + fmtPct((pnl / costo) * 100) : "—"}</td>
     </tr>`;
@@ -940,10 +947,10 @@ function rendTablaTrades(trades, desde, hasta) {
     <div class="panel">
       <h3>Operaciones cerradas · ${rotulo}</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>Activo</th><th>Mon.</th><th>Cantidad</th><th>Apertura</th><th>Cierre</th><th>Días</th><th>Costo</th><th>Venta</th><th>Resultado</th><th>%</th></tr></thead>
+        <thead><tr><th>Activo</th><th>Mon.</th><th>Cantidad</th><th>Apertura</th><th>Cierre</th><th>Días</th><th>Precio de compra</th><th>Precio de venta</th><th>Resultado</th><th>%</th></tr></thead>
         <tbody>${filas}</tbody><tfoot>${pie}</tfoot>
       </table></div>
-      <p class="muted">Cada fila es una venta. <b>Apertura</b> = fecha de la primera compra de esa posición; el costo es el promedio ponderado de lo comprado hasta la venta. ${trades.length > 500 ? `Se muestran las 500 más recientes de ${trades.length}.` : ""}</p>
+      <p class="muted">Cada fila es una venta. <b>Apertura</b> = fecha de la primera compra de esa posición; el precio de compra es el promedio ponderado de lo comprado hasta la venta. ${trades.length > 500 ? `Se muestran las 500 más recientes de ${trades.length}.` : ""}</p>
     </div>`;
 }
 

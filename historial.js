@@ -12,7 +12,7 @@ const vm = require('vm');
 const DIR = path.join(__dirname, 'historial');
 const INDICE = path.join(DIR, '_ganancias.json'); // { id: { actualizado, ganancias } } para no leer 800 archivos por pedido
 const DESDE = '01/01/2020';
-const FORMATO = 3;                                // se sube cuando cambia lo que guarda cada ganancia (se rearma desde lo ya bajado, sin ir a Gallo)
+const FORMATO = 4;                                // se sube cuando cambia lo que guarda cada ganancia (se rearma desde lo ya bajado, sin ir a Gallo)
 const VERSION = 3;                              // se sube cuando cambia cómo se arma el historial: fuerza a bajar todo de nuevo
 const VIGENCIA_MS = 20 * 3600 * 1000;             // se vuelve a bajar una cuenta si tiene más de 20 horas
 

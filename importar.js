@@ -109,7 +109,10 @@ function reconstruirActivity(filas) {
     const deEsta = Math.min(q, propio.q), deOtra = q - deEsta;
     const avg = propio.q ? propio.c / propio.q : 0;
     const esVenta = IMP_VENTAS.includes(f.comp);
-    if (esVenta && deOtra < 1e-6) ganancias.push({ fecha: f.fecha, ticker: f.ticker, cantidad: q, costo: Math.round(avg * q * 100) / 100, ventaRescate: Math.round(imp * 100) / 100, moneda: ccy, apertura: propio.abre || null });
+    // Precio por unidad en la convención del mercado: los bonos y letras cotizan por 100 nominales, así que el factor del importe sobre
+    // cantidad x precio (0,01) dice cómo pasar de total a precio. Sin precio en la fila queda total / cantidad.
+    const fu = f.precio > 0 && imp > 0 ? (Math.abs(imp / (q * f.precio) - 0.01) < 0.002 ? 0.01 : Math.abs(imp / (q * f.precio) - 0.001) < 0.0002 ? 0.001 : 1) : 1;
+    if (esVenta && deOtra < 1e-6) ganancias.push({ fecha: f.fecha, ticker: f.ticker, cantidad: q, costo: Math.round(avg * q * 100) / 100, ventaRescate: Math.round(imp * 100) / 100, moneda: ccy, apertura: propio.abre || null, precioCompra: Math.round(avg / fu * 1e6) / 1e6, precioVenta: Math.round(imp / q / fu * 1e6) / 1e6 });
     else if (esVenta) mixtos.push({ fecha: f.fecha, ticker: f.ticker, cantidad: q, motivo: `se compró en ${otra} y se vendió en ${ccy}` });
     propio.c -= avg * deEsta; propio.q -= deEsta;
     if (deOtra > 1e-6) { const po = p[otra]; const a2 = po.q ? po.c / po.q : 0; po.c -= a2 * deOtra; po.q -= deOtra; }
