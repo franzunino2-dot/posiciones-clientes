@@ -170,10 +170,52 @@ async function cronogramaDe(t) {
   return null;
 }
 const resultados = require('./pl').crearPL({ historial, leerPortafolios: () => leerPortafolios(), cronogramaDe });
+// Precios de mercado al momento. El portafolio que baja de Gallo trae el precio de cuando se pidió esa cuenta (el crawler recorre las 835
+// cada ~40 minutos, la cuenta abierta se renueva cada 20 s), pero Gallo en pantalla muestra el último operado. data912 publica ese último
+// precio de acciones, CEDEARs, bonos, letras y ONs, y medido contra Gallo recién pedido coincide al tick (04/11/2026). Se trae cada 15 s y se
+// pone encima del precio de cada posición, recalculando el importe y el total, así todas las cuentas están al día aunque Gallo no se haya
+// vuelto a pedir. Si el precio vivo se aleja demasiado del de Gallo (otra unidad, especie distinta) se deja el de Gallo.
+const PRECIOS_VIVOS = { px: {}, ts: 0 };
+const GRUPOS_VIVOS = ['arg_stocks', 'arg_cedears', 'arg_bonds', 'arg_notes', 'arg_corp'];
+let preciosVivosEnVuelo = false;
+async function traerPreciosVivos() {
+  if (preciosVivosEnVuelo) return;
+  preciosVivosEnVuelo = true;
+  try {
+    const px = {};
+    const listas = await Promise.all(GRUPOS_VIVOS.map(g => axios.get('https://data912.com/live/' + g, { timeout: 10000, headers: { 'User-Agent': 'Mozilla/5.0' } }).then(r => r.data).catch(() => null)));
+    listas.forEach(l => (Array.isArray(l) ? l : []).forEach(x => {
+      const v = Number(x.c) > 0 ? Number(x.c) : (Number(x.px_bid) > 0 && Number(x.px_ask) > 0 ? (Number(x.px_bid) + Number(x.px_ask)) / 2 : 0);
+      if (x.symbol && v > 0) px[x.symbol] = v;
+    }));
+    if (Object.keys(px).length > 100) { PRECIOS_VIVOS.px = px; PRECIOS_VIVOS.ts = Date.now(); }
+  } catch (e) { /* queda el último juego de precios */ }
+  finally { preciosVivosEnVuelo = false; }
+}
+traerPreciosVivos();
+setInterval(traerPreciosVivos, 15000);
+function conPreciosVivos(p) {
+  if (!PRECIOS_VIVOS.ts || !p || !(p.activos || []).length) return p;
+  let delta = 0;
+  const activos = p.activos.map(a => {
+    const v = PRECIOS_VIVOS.px[a.ticker], q = Number(a.cantidad), pr = Number(a.precio), imp = Number(a.importe);
+    if (!v || !q || !(pr > 0) || !imp) return a;
+    const r = v / pr;
+    if (r === 1 || !(r > 0.7 && r < 1.43)) return a;
+    const nuevo = imp * r;
+    delta += nuevo - imp;
+    const co = Number(a.costo);
+    return { ...a, precio: v, importe: nuevo, resultado: (Number(a.resultado) || 0) + (nuevo - imp), variacionPct: co > 0 ? (v / co - 1) * 100 : a.variacionPct };
+  });
+  if (!delta) return { ...p, preciosAl: PRECIOS_VIVOS.ts };
+  const total = parseFloat(String((p.resumen || {}).TotalPosicion).replace(',', '.'));
+  return { ...p, activos, resumen: { ...p.resumen, TotalPosicion: isFinite(total) ? total + delta : (p.resumen || {}).TotalPosicion }, preciosAl: PRECIOS_VIVOS.ts };
+}
 function leerPortafolios() {
   let base = {};
   try { base = JSON.parse(fs.readFileSync(PORTAFOLIO_FILE, 'utf8')); } catch (e) { /* sin archivo */ }
   Object.entries(portafolioFresco).forEach(([id, p]) => { if (!base[id] || p.ts > (base[id].ts || 0)) base[id] = p; });
+  Object.keys(base).forEach(id => { base[id] = conPreciosVivos(base[id]); });
   return base;
 }
 function parsePortafolio(r) {
@@ -328,6 +370,7 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
     ganancias: [],
     fuente: 'gallo',
     actualizado: p.ts || null,
+    preciosAl: p.preciosAl || null,
   };
 }
 
