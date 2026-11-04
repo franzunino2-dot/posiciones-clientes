@@ -281,6 +281,16 @@
   .topbar .controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   #fecha { color: var(--muted); font-size: 13px; text-transform: capitalize; }
   #selectorWrap { display: flex; align-items: center; gap: 12px; }
+  .cbx { position: relative; }
+  .cbx input { width: 300px; max-width: 100%; background: var(--bg-card2); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); padding: 8px 12px; font: inherit; font-size: 13px; }
+  .cbx input:focus { outline: none; border-color: var(--accent, #4ab3d4); }
+  .cbx-lista { display: none; position: absolute; top: calc(100% + 4px); right: 0; width: 420px; max-width: 92vw; max-height: 360px; overflow-y: auto; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--r); box-shadow: 0 8px 24px rgba(0,0,0,.35); z-index: 50; }
+  .cbx-lista.on { display: block; }
+  .cbx-op { padding: 8px 12px; font-size: 13px; cursor: pointer; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; }
+  .cbx-op:last-child { border-bottom: 0; }
+  .cbx-op.sel, .cbx-op:hover { background: var(--bg-card2); }
+  .cbx-op small { color: var(--muted); white-space: nowrap; }
+  .cbx-vacio { padding: 10px 12px; font-size: 13px; color: var(--muted); }
 
   main { padding: 20px 24px; max-width: 1200px; }
   .view { display: none; }
@@ -779,7 +789,11 @@
       <div class="controls">
         <span class="vivo-estado muted" style="font-size:12px"></span>
         <div id="selectorWrap">
-          <select id="comitenteSelect"></select>
+          <select id="comitenteSelect" style="display:none"></select>
+          <div class="cbx" id="comitenteCbx">
+            <input type="text" id="comitenteBuscar" placeholder="Buscar por nombre, número o ticker" autocomplete="off" spellcheck="false" aria-label="Buscar cliente">
+            <div class="cbx-lista" id="comitenteLista" role="listbox"></div>
+          </div>
         </div>
         <span id="clienteFijo" style="display:none;font-weight:600"></span>
         <button id="btnExportar">Exportar estado (JSON)</button>

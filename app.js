@@ -150,6 +150,71 @@ function irAVista(vista) {
   render();
 }
 
+// Buscador del cliente de arriba: escribir y filtra por nombre, número de comitente o ticker que tenga en cartera. El <select> oculto sigue
+// siendo el que guarda cuál es el cliente actual (lo leen y lo escriben varias pantallas); este cuadro solo lo muestra y lo cambia.
+const bNorm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const tickersDe = c => [...(c.detallePesos || []), ...(c.detalleDolares || [])].map(p => String(p.t || "").toUpperCase());
+let buscadorSel = -1, buscadorItems = [];
+function etiquetaCliente(c) { return c ? c.id + " " + titulo(c.nombre || "") : ""; }
+function sincronizarBuscador() {
+  const inp = document.getElementById("comitenteBuscar"), sel = document.getElementById("comitenteSelect");
+  if (!inp || !sel || document.activeElement === inp) return;
+  inp.value = etiquetaCliente(getClientes().find(c => c.id === sel.value));
+}
+function buscarClientes(txt) {
+  const q = bNorm(txt).trim(), clientes = getClientes();
+  if (!q) return clientes.slice(0, 40).map(c => ({ c, tk: "" }));
+  const tokens = q.split(/s+/), T = q.toUpperCase().replace(/s+/g, "");
+  const porTicker = T.length >= 2 && !/^d+$/.test(T);
+  const res = [];
+  for (const c of clientes) {
+    const base = bNorm(c.id + " " + c.nombre + " " + (c.email || ""));
+    const nombre = tokens.every(t => base.includes(t));
+    let tk = "";
+    if (porTicker) { const m = tickersDe(c).find(t => t === T || t.replace(/[DCO]$/, "") === T.replace(/[DCO]$/, "") || t.startsWith(T)); if (m) tk = m; }
+    if (nombre || tk) res.push({ c, tk, orden: c.id === q ? -3 : tk && tk.replace(/[DCO]$/, "") === T.replace(/[DCO]$/, "") ? -2 : nombre ? 0 : 1 });
+      }
+  return res.sort((x, y) => x.orden - y.orden).slice(0, 40);
+}
+function pintarBuscador() {
+  const inp = document.getElementById("comitenteBuscar"), lista = document.getElementById("comitenteLista");
+  if (!inp || !lista) return;
+  buscadorItems = buscarClientes(inp.dataset.q === "1" ? inp.value : "");
+  buscadorSel = buscadorItems.length ? 0 : -1;
+  lista.innerHTML = buscadorItems.length
+    ? buscadorItems.map((x, i) => `<div class="cbx-op ${i === buscadorSel ? "sel" : ""}" role="option" data-i="${i}"><span>${esc(etiquetaCliente(x.c))}</span>${x.tk ? `<small>tiene ${esc(x.tk)}</small>` : ""}</div>`).join("")
+    : '<div class="cbx-vacio">Ningún cliente coincide.</div>';
+  lista.classList.add("on");
+}
+function elegirClienteBuscador(i) {
+  const x = buscadorItems[i], sel = document.getElementById("comitenteSelect"), lista = document.getElementById("comitenteLista"), inp = document.getElementById("comitenteBuscar");
+  if (!x || !sel) return;
+  lista.classList.remove("on");
+  sel.value = x.c.id;
+  inp.dataset.q = "0"; inp.blur();
+  sel.dispatchEvent(new Event("change"));
+  sincronizarBuscador();
+}
+function iniciarBuscadorCliente() {
+  const inp = document.getElementById("comitenteBuscar"), lista = document.getElementById("comitenteLista");
+  if (!inp || inp.dataset.listo) return;
+  inp.dataset.listo = "1";
+  inp.addEventListener("focus", () => { inp.dataset.q = "0"; inp.select(); pintarBuscador(); });
+  inp.addEventListener("input", () => { inp.dataset.q = "1"; pintarBuscador(); });
+  inp.addEventListener("blur", () => { lista.classList.remove("on"); inp.dataset.q = "0"; sincronizarBuscador(); });
+  inp.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!buscadorItems.length) return;
+      buscadorSel = (buscadorSel + (e.key === "ArrowDown" ? 1 : -1) + buscadorItems.length) % buscadorItems.length;
+      lista.querySelectorAll(".cbx-op").forEach((el, i) => el.classList.toggle("sel", i === buscadorSel));
+      const el = lista.querySelectorAll(".cbx-op")[buscadorSel]; if (el) el.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") { e.preventDefault(); if (buscadorSel >= 0) elegirClienteBuscador(buscadorSel); }
+    else if (e.key === "Escape") inp.blur();
+  });
+  lista.addEventListener("mousedown", e => { const op = e.target.closest(".cbx-op"); if (op) { e.preventDefault(); elegirClienteBuscador(+op.dataset.i); } });
+}
+
 function render() {
   const clientes = getClientes();
   // Un cliente (no admin) solo puede ver su propia cuenta, nunca la de otros comitentes.
@@ -166,6 +231,7 @@ function render() {
     sel.value = clienteActualId || clientes[0].id;
   }
   clienteActualId = esAdmin() ? sel.value : sesion.comitenteId;
+  sincronizarBuscador();
   if (esAdmin() && VISTAS_CON_SELECTOR.includes(vistaActual) && clienteActualId) actualizarCuentaEnVivo(clienteActualId);
   const cli = clientesVisibles.find(c => c.id === clienteActualId);
 
@@ -1453,6 +1519,7 @@ function init() {
     document.getElementById("selectorWrap").style.removeProperty("display");
     const sel = document.getElementById("comitenteSelect");
     sel.addEventListener("change", render);
+    iniciarBuscadorCliente();
   } else {
     document.getElementById("selectorWrap").style.display = "none";
     const cli = getClientes().find(c => c.id === sesion.comitenteId);
