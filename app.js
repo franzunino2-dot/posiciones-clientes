@@ -249,7 +249,6 @@ function render() {
   else if (vistaActual === "fondos") renderFondos();
   else if (vistaActual === "calendario") renderCalendario(clientesVisibles);
   else if (vistaActual === "mails") renderMails();
-  else if (vistaActual === "capacidad") renderCapacidad();
   renderTicker();
 }
 
