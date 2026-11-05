@@ -164,8 +164,8 @@ function sincronizarBuscador() {
 function buscarClientes(txt) {
   const q = bNorm(txt).trim(), clientes = getClientes();
   if (!q) return clientes.slice(0, 40).map(c => ({ c, tk: "" }));
-  const tokens = q.split(/s+/), T = q.toUpperCase().replace(/s+/g, "");
-  const porTicker = T.length >= 2 && !/^d+$/.test(T);
+  const tokens = q.split(/\s+/), T = q.toUpperCase().replace(/\s+/g, "");
+  const porTicker = T.length >= 2 && !/^\d+$/.test(T);
   const res = [];
   for (const c of clientes) {
     const base = bNorm(c.id + " " + c.nombre + " " + (c.email || ""));
