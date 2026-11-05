@@ -281,6 +281,7 @@
   .topbar .controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   #fecha { color: var(--muted); font-size: 13px; text-transform: capitalize; }
   #selectorWrap { display: flex; align-items: center; gap: 12px; }
+  .cap-amb { color: var(--amber, #e0a030); }
   .cbx { position: relative; }
   .cbx input { width: 300px; max-width: 100%; background: var(--bg-card2); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); padding: 8px 12px; font: inherit; font-size: 13px; }
   .cbx input:focus { outline: none; border-color: var(--accent, #4ab3d4); }
@@ -753,6 +754,7 @@
     <nav>
       <button class="navbtn" data-view="alyc" data-alyc-only="1"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Panel ALyC</button>
       <button class="navbtn" data-view="mails" data-alyc-only="1"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>Mails a clientes</button>
+      <button class="navbtn" data-view="capacidad" data-alyc-only="1"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Capacidad cauciones</button>
       <button class="navbtn" data-view="inicio" data-no-alyc="1"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>Resumen de clientes</button>
       <div class="navgroup open"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>Inicio</div>
       <button class="navbtn sub" data-view="dashboardCliente"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v9h9"/></svg>Cartera</button>
@@ -814,6 +816,7 @@
       <div class="view" id="view-mapa"></div>
       <div class="view" id="view-fondos"></div>
       <div class="view" id="view-mails"></div>
+      <div class="view" id="view-capacidad"></div>
       <div class="view" id="view-comitentes"></div>
     </main>
   </div>
@@ -835,5 +838,6 @@
 <script src="cliente.js"></script>
 <script src="calendario-ui.js"></script>
 <script src="mails-ui.js"></script>
+<script src="capacidad-ui.js"></script>
 </body>
 </html>
