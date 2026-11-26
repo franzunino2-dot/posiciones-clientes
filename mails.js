@@ -140,6 +140,34 @@ function prepararAdjuntos(lista) {
   return { files };
 }
 
+// Mail armado afuera (un .html completo, con su cabecera, firma y pie): se manda tal cual, sin pasarlo por la plantilla. Lo único que se toca
+// es lo que los clientes de correo no soportan: las imágenes incrustadas (data:image/...;base64) se pasan a adjuntos en línea (cid:), porque
+// Gmail y Outlook las descartan y el mail llegaría con las imágenes rotas, y se saca cualquier <script>. Devuelve { html, texto, imagenes, titulo }.
+const HTML_MAX = 3 * 1048576;
+function prepararHtmlPropio(html) {
+  let h = String(html || '');
+  if (!h.trim()) return { error: 'El mail armado está vacío.' };
+  if (Buffer.byteLength(h) > HTML_MAX) return { error: `El HTML pesa más de ${HTML_MAX / 1048576} MB.` };
+  if (!/<(html|body|table|div|p)\b/i.test(h)) return { error: 'El archivo no parece un mail en HTML.' };
+  const imagenes = [], porDato = {};
+  h = h.replace(/<script\b[\s\S]*?<\/script>/gi, '');
+  h = h.replace(/(<img\b[^>]*?\bsrc\s*=\s*)(["'])data:(image\/(?:png|jpe?g|gif|webp));base64,([A-Za-z0-9+/=\s]+)\2/gi, (m, pre, q, tipo, datos) => {
+    const limpio = datos.replace(/\s+/g, '');
+    if (!porDato[limpio]) {
+      const n = imagenes.length + 1, ext = tipo.replace('image/', '').replace('jpeg', 'jpg');
+      porDato[limpio] = `img${n}-equanima`;
+      imagenes.push({ filename: `imagen${n}.${ext}`, content: Buffer.from(limpio, 'base64'), contentType: tipo, cid: porDato[limpio], contentDisposition: 'inline' });
+    }
+    return `${pre}${q}cid:${porDato[limpio]}${q}`;
+  });
+  const titulo = (h.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
+  const texto = h.replace(/<head\b[\s\S]*?<\/head>/gi, '').replace(/<style\b[\s\S]*?<\/style>/gi, '')
+    .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr|h[1-6]|li|table)>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+  return { html: h, texto, imagenes, titulo: limpiaLinea(titulo.replace(/&amp;/g, '&')).slice(0, 120) };
+}
+
 // img(cid) arma la etiqueta de imagen: en el mail real apunta al adjunto en línea (cid:), en la vista previa a un data URI.
 function htmlMail({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl, detalle, nota, transaccional }, img = cid => `cid:${cid}`) {
   const boton = limpiaLinea(botonTexto).slice(0, 60);
@@ -220,7 +248,15 @@ const campos = b => ({
 function transporte(c) {
   return nodemailer.createTransport({ host: c.host, port: c.port, secure: c.port === 465, auth: { user: c.user, pass: c.pass }, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000 });
 }
-async function enviarUno(tr, c, { a, mail, nombre, prefijoAsunto = '', adjuntos: extra = [] }) {
+async function enviarUno(tr, c, { a, mail, nombre, prefijoAsunto = '', adjuntos: extra = [], propio = null }) {
+  // Mail armado afuera: sale tal cual, con sus imágenes como adjuntos en línea y los adjuntos del panel.
+  if (propio) {
+    return tr.sendMail({
+      from: c.from, to: a, subject: prefijoAsunto + sinGuionLargo(limpiaLinea(mail.asunto)), replyTo: c.replyTo || undefined,
+      html: propio.html, text: propio.texto, attachments: propio.imagenes.concat(extra),
+      headers: { 'Auto-Submitted': 'auto-generated', 'X-Equanima-Origen': 'posiciones-clientes' },
+    });
+  }
   const m = campos(mail), saludo = saludoDe(nombre);
   const adjuntos = Object.entries(IMAGENES).filter(([, p]) => fs.existsSync(p)).map(([cid, p]) => ({ filename: cid + '.png', path: p, cid })).concat(extra);
   return tr.sendMail({
@@ -290,6 +326,12 @@ function registrar(app, { requireAuth, comitentes }) {
   });
 
   app.post('/api/mails/vista', requireAuth, soloAlyc, (req, res) => {
+    if (req.body && req.body.htmlPropio) {
+      const hp = prepararHtmlPropio(req.body.htmlPropio);
+      if (hp.error) return res.status(400).json({ ok: false, error: hp.error });
+      // La vista lleva las imágenes incrustadas como en el archivo original.
+      return res.json({ ok: true, html: String(req.body.htmlPropio).replace(/<script\b[\s\S]*?<\/script>/gi, ''), titulo: hp.titulo });
+    }
     res.json({ ok: true, html: htmlVista(req.body || {}) });
   });
 
@@ -369,12 +411,14 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     const { a } = req.body || {};
     const destino = String(a || '').trim().toLowerCase();
     if (!mailValido(destino)) return res.status(400).json({ ok: false, error: 'Poné una dirección de mail válida para la prueba.' });
-    if (!limpiaLinea(req.body.asunto) || !String(req.body.cuerpo || '').trim()) return res.status(400).json({ ok: false, error: 'Falta el asunto o el texto del mail.' });
+    const propio = req.body.htmlPropio ? prepararHtmlPropio(req.body.htmlPropio) : null;
+    if (propio && propio.error) return res.status(400).json({ ok: false, error: propio.error });
+    if (!limpiaLinea(req.body.asunto) || (!propio && !String(req.body.cuerpo || '').trim())) return res.status(400).json({ ok: false, error: 'Falta el asunto o el texto del mail.' });
     const adj = prepararAdjuntos(req.body.adjuntos);
     if (adj.error) return res.status(400).json({ ok: false, error: adj.error });
     try {
-      await enviarUno(transporte(c), c, { a: destino, mail: req.body, nombre: '', prefijoAsunto: '[PRUEBA] ', adjuntos: adj.files });
-      anotar({ ts: new Date().toISOString(), tipo: 'prueba', por: req.sesion.email, a: destino, asunto: limpiaLinea(req.body.asunto), adjuntos: adj.files.map(f => f.filename) });
+      await enviarUno(transporte(c), c, { a: destino, mail: req.body, nombre: '', prefijoAsunto: '[PRUEBA] ', adjuntos: adj.files, propio });
+      anotar({ ts: new Date().toISOString(), tipo: 'prueba', por: req.sesion.email, a: destino, asunto: limpiaLinea(req.body.asunto), adjuntos: adj.files.map(f => f.filename), htmlPropio: !!propio });
       res.json({ ok: true, enviado: destino });
     } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo enviar la prueba: ' + String(e.message).slice(0, 200) }); }
   });
@@ -386,8 +430,10 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     if (!c.masivo) return res.status(403).json({ ok: false, error: 'El envío a varios destinatarios está apagado. Se habilita con MAIL_ENVIO_MASIVO=1 en el .env cuando cumplimiento lo haya aprobado.' });
     const { asunto, cuerpo, managers, emails, confirmar } = req.body || {};
     const mail = req.body || {};
-    if (/\bTBD\b/.test([asunto, mail.titulo, cuerpo, mail.botonTexto].join(' '))) return res.status(400).json({ ok: false, error: 'El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar.' });
-    if (!limpiaLinea(asunto) || !String(cuerpo || '').trim()) return res.status(400).json({ ok: false, error: 'Falta el asunto o el texto del mail.' });
+    const propio = mail.htmlPropio ? prepararHtmlPropio(mail.htmlPropio) : null;
+    if (propio && propio.error) return res.status(400).json({ ok: false, error: propio.error });
+    if (/\bTBD\b/.test(propio ? asunto + ' ' + propio.texto : [asunto, mail.titulo, cuerpo, mail.botonTexto].join(' '))) return res.status(400).json({ ok: false, error: 'El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar.' });
+    if (!limpiaLinea(asunto) || (!propio && !String(cuerpo || '').trim())) return res.status(400).json({ ok: false, error: 'Falta el asunto o el texto del mail.' });
     if (Object.values(trabajos).some(t => t.estado === 'enviando')) return res.status(409).json({ ok: false, error: 'Ya hay un envío en curso. Esperá a que termine.' });
     let lista = (await destinatarios()).filter(d => d.valido && !d.baja);
     // Sin una selección explícita de mails se manda solo a la lista de difusión; con mail.todos, a todos los clientes.
@@ -400,14 +446,14 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     if (Number(confirmar) !== lista.length) return res.status(400).json({ ok: false, error: `Para enviar tenés que confirmar la cantidad exacta de destinatarios: son ${lista.length}.`, destinatarios: lista.length });
     const id = 'e' + Date.now();
     const t = trabajos[id] = { id, estado: 'enviando', total: lista.length, enviados: 0, fallidos: 0, asunto: limpiaLinea(asunto), por: req.sesion.email, inicio: new Date().toISOString(), errores: [], adjuntos: adj.files.map(f => f.filename) };
-    anotar({ ts: t.inicio, tipo: 'inicio', id, por: t.por, asunto: t.asunto, total: t.total, adjuntos: t.adjuntos });
+    anotar({ ts: t.inicio, tipo: 'inicio', id, por: t.por, asunto: t.asunto, total: t.total, adjuntos: t.adjuntos, htmlPropio: !!propio });
     res.json({ ok: true, id, total: t.total });
     // Segundo plano: tandas de MAIL_LOTE con pausa; un fallo no frena al resto.
     (async () => {
       const tr = transporte(c);
       for (let i = 0; i < lista.length; i += c.lote) {
         for (const d of lista.slice(i, i + c.lote)) {
-          try { await enviarUno(tr, c, { a: d.email, mail, nombre: d.nombre, adjuntos: adj.files }); t.enviados++; anotar({ ts: new Date().toISOString(), tipo: 'ok', id, a: d.email }); }
+          try { await enviarUno(tr, c, { a: d.email, mail, nombre: d.nombre, adjuntos: adj.files, propio }); t.enviados++; anotar({ ts: new Date().toISOString(), tipo: 'ok', id, a: d.email }); }
           catch (e) { t.fallidos++; t.errores.push({ a: d.email, error: String(e.message).slice(0, 120) }); anotar({ ts: new Date().toISOString(), tipo: 'error', id, a: d.email, error: String(e.message).slice(0, 160) }); }
         }
         if (i + c.lote < lista.length && c.pausa) await new Promise(r => setTimeout(r, c.pausa));
@@ -535,4 +581,4 @@ El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cu
   });
 }
 
-module.exports = { registrar, htmlMail, htmlVista, nombrePila, enviarUno };
+module.exports = { registrar, htmlMail, htmlVista, nombrePila, enviarUno, prepararHtmlPropio };

@@ -3,7 +3,7 @@
 const ML = {
   estado: null, dest: null, managers: [], grupos: [],
   sel: new Set(), indiv: new Set(), gsel: new Set(), busca: "", res: [], gnombre: "",
-  asunto: "", titulo: "", segmento: "", cuerpo: "", botonTexto: "", botonUrl: "", instr: "", adj: [], bajas: [], bajaMail: "", base: "lista", listaBusca: "", lres: [], addMail: "", addNombre: "",
+  asunto: "", titulo: "", segmento: "", cuerpo: "", botonTexto: "", botonUrl: "", htmlPropio: "", htmlNombre: "", instr: "", adj: [], bajas: [], bajaMail: "", base: "lista", listaBusca: "", lres: [], addMail: "", addNombre: "",
   redactando: false, msg: "", msgOk: true, prueba: "", envios: [], confirmando: false, vistaTimer: null, pollTimer: null,
 };
 const ML_SEGMENTOS = ["Empresas", "Financiamiento PyME", "Banca Privada", "Institucionales"];
@@ -17,7 +17,7 @@ async function mlApi(ruta, cuerpo, metodo) {
 }
 
 // Los campos del mail tal como los espera el servidor.
-const mlMail = () => ({ asunto: ML.asunto, titulo: ML.titulo, segmento: ML.segmento, cuerpo: ML.cuerpo, botonTexto: ML.botonTexto, botonUrl: ML.botonUrl });
+const mlMail = () => ({ asunto: ML.asunto, titulo: ML.titulo, segmento: ML.segmento, cuerpo: ML.cuerpo, botonTexto: ML.botonTexto, botonUrl: ML.botonUrl, ...(ML.htmlPropio ? { htmlPropio: ML.htmlPropio } : {}) });
 const ML_ADJ_MAX = 3, ML_ADJ_BYTES = 5 * 1024 * 1024, ML_ADJ_EXT = ["pdf", "png", "jpg", "jpeg", "csv", "xlsx", "xls", "docx", "doc"];
 const mlTam = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 const mlAdjuntos = () => ML.adj.map(a => ({ nombre: a.nombre, datos: a.datos }));
@@ -89,6 +89,14 @@ function mlPintar() {
     <div class="ml-grid">
       <div>
         <section class="mk-card">
+          <h3>MAIL YA ARMADO (HTML)</h3>
+          ${ML.htmlPropio ? `<p style="margin:0 0 10px;font-size:14px">Se va a enviar <b>${mlEsc(ML.htmlNombre)}</b> tal cual lo armaron, con sus imágenes, colores y firma. No se le agrega saludo, firma ni pie: lo que ves a la derecha es lo que reciben.</p>
+          <div class="mk-pills" style="margin:0"><button onclick="mlQuitarHtml()">Quitar y volver a redactar</button></div>` : `<div class="ml-adj" style="margin:0">
+            <label class="ml-adj-btn">Cargar un mail en HTML<input type="file" accept=".html,.htm,text/html" onchange="mlCargarHtml(this.files)"></label>
+            <span class="mk-nota">Si armaron el mail por fuera (por ejemplo con Claude), cargá el archivo .html y sale igual. Las imágenes incrustadas se mandan como adjuntos en línea para que no lleguen rotas.</span>
+          </div>`}
+        </section>
+        ${ML.htmlPropio ? "" : `<section class="mk-card">
           <h3>1 · QUÉ QUERÉS COMUNICAR</h3>
           <textarea id="mlInstr" rows="3" placeholder="Ej.: Avisar que el lunes es feriado, que no hay operatoria y que se retoma el martes." oninput="ML.instr=this.value">${mlEsc(ML.instr)}</textarea>
           <div class="mk-pills" style="margin:10px 0 0">
@@ -96,11 +104,11 @@ function mlPintar() {
             ${e.ia ? "" : `<span class="mk-nota">Sin la clave de IA podés escribir el mail a mano.</span>`}
           </div>
           <p class="mk-nota" style="margin:8px 0 0">La IA sigue la guía de piezas de Equanima: voz de Securities, sin recomendaciones ni datos inventados. Lo que no le contás queda como TBD para que lo completes.</p>
-        </section>
+        </section>`}
         <section class="mk-card">
-          <h3>2 · EL MAIL</h3>
+          <h3>${ML.htmlPropio ? "ASUNTO Y ADJUNTOS" : "2 · EL MAIL"}</h3>
           <input id="mlAsunto" type="text" style="width:100%;margin-bottom:10px" placeholder="Asunto (lo que se ve en la bandeja)" maxlength="120" value="${mlEsc(ML.asunto)}" oninput="ML.asunto=this.value; mlVista()">
-          <div class="ml-dos">
+          ${ML.htmlPropio ? "" : `<div class="ml-dos">
             <input id="mlTitulo" type="text" placeholder="Título dentro del mail (si lo dejás vacío, el asunto)" maxlength="100" value="${mlEsc(ML.titulo)}" oninput="ML.titulo=this.value; mlVista()">
             <select id="mlSegmento" onchange="ML.segmento=this.value; mlVista()"><option value="">Sin segmento (comunicación regular)</option>${ML_SEGMENTOS.map(s => `<option ${ML.segmento === s ? "selected" : ""}>${s}</option>`).join("")}</select>
           </div>
@@ -109,13 +117,13 @@ function mlPintar() {
           <div class="ml-dos" style="margin-top:10px">
             <input id="mlBotonTexto" type="text" placeholder="Botón (opcional): texto, ej. Coordinar una reunión" maxlength="60" value="${mlEsc(ML.botonTexto)}" oninput="ML.botonTexto=this.value; mlVista()">
             <input id="mlBotonUrl" type="text" placeholder="Link del botón (vacío: mail de Equanima)" value="${mlEsc(ML.botonUrl)}" oninput="ML.botonUrl=this.value; mlVista()">
-          </div>
+          </div>`}
           <div class="ml-adj">
             <label class="ml-adj-btn">Adjuntar archivos<input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.csv,.xlsx,.xls,.docx,.doc" onchange="mlAdjuntar(this.files)" ${ML.adj.length >= ML_ADJ_MAX ? "disabled" : ""}></label>
             <span class="mk-nota">Hasta ${ML_ADJ_MAX} archivos y 5 MB en total (PDF, imágenes, Excel, Word, CSV). Cada cliente recibe su copia.</span>
             ${ML.adj.map((a, i) => `<span class="ml-adj-it">${mlEsc(a.nombre)} <span class="mk-nota">${mlTam(a.tam)}</span><button class="ml-x" title="Quitar" onclick="mlQuitarAdjunto(${i})">×</button></span>`).join("")}
           </div>
-          <p class="mk-nota">Se agrega solo: saludo en plural ("Estimados:"), firma, pie legal de Equanima Securities y la opción de baja.</p>
+          ${ML.htmlPropio ? `<p class="mk-nota">El mail sale exactamente como el archivo cargado. Revisen que incluya la opción de baja y el pie legal.</p>` : `<p class="mk-nota">Se agrega solo: saludo en plural ("Estimados:"), firma, pie legal de Equanima Securities y la opción de baja.</p>`}
         </section>
         <section class="mk-card">
           <h3>3 · A QUIÉN</h3>
@@ -188,6 +196,7 @@ function mlVista(ya) {
   clearTimeout(ML.vistaTimer);
   ML.vistaTimer = setTimeout(async () => {
     const f = document.getElementById("mlFrame"); if (!f) return;
+    if (ML.htmlPropio) { f.srcdoc = ML.htmlPropio; return; } // el mail armado se ve tal cual (el iframe no ejecuta scripts)
     try {
       const m = mlMail(); if (!m.cuerpo) m.cuerpo = "El texto del mail va a aparecer acá.";
       if (!m.asunto && !m.titulo) m.titulo = "El título del mail";
@@ -211,6 +220,27 @@ async function mlAdjuntar(files) {
   mlPintar();
 }
 function mlQuitarAdjunto(i) { ML.adj.splice(i, 1); mlPintar(); }
+
+// Mail armado afuera: se lee el .html entero, se usa su <title> como asunto si todavía no hay uno, y se manda tal cual.
+function mlCargarHtml(files) {
+  const f = files && files[0]; if (!f) return;
+  ML.msg = "";
+  if (!/\.html?$/i.test(f.name)) { ML.msg = `"${f.name}" no es un archivo .html.`; ML.msgOk = false; mlPintar(); return; }
+  if (f.size > 3 * 1024 * 1024) { ML.msg = "El HTML pesa más de 3 MB."; ML.msgOk = false; mlPintar(); return; }
+  const r = new FileReader();
+  r.onload = () => {
+    const txt = String(r.result || "");
+    if (!/<(html|body|table|div|p)\b/i.test(txt)) { ML.msg = `"${f.name}" no parece un mail en HTML.`; ML.msgOk = false; mlPintar(); return; }
+    const t = (txt.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1];
+    ML.htmlPropio = txt; ML.htmlNombre = f.name;
+    if (!ML.asunto.trim() && t) ML.asunto = t.replace(/&amp;/g, "&").replace(/\s+/g, " ").trim().slice(0, 120);
+    ML.msg = "Mail cargado. Revisen el asunto, miren la vista de la derecha y prueben el envío antes de mandarlo."; ML.msgOk = true;
+    mlPintar();
+  };
+  r.onerror = () => { ML.msg = "No se pudo leer el archivo."; ML.msgOk = false; mlPintar(); };
+  r.readAsText(f, "utf-8");
+}
+function mlQuitarHtml() { ML.htmlPropio = ""; ML.htmlNombre = ""; ML.msg = ""; mlPintar(); }
 
 // Baja = sacar el mail de toda difusión (queda en mercado/mails-baja.json y se excluye en cada envío). Es reversible.
 async function mlCambiarBaja(email, quitar) {
@@ -324,8 +354,8 @@ async function mlProbar() {
 }
 
 function mlPedirConfirmacion() {
-  if (!ML.asunto.trim() || !ML.cuerpo.trim()) { ML.msg = "Falta el asunto o el texto del mail."; ML.msgOk = false; mlPintar(); return; }
-  if (/\bTBD\b/.test([ML.asunto, ML.titulo, ML.cuerpo, ML.botonTexto].join(" "))) { ML.msg = "El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar."; ML.msgOk = false; mlPintar(); return; }
+  if (!ML.asunto.trim() || (!ML.htmlPropio && !ML.cuerpo.trim())) { ML.msg = "Falta el asunto o el texto del mail."; ML.msgOk = false; mlPintar(); return; }
+  if (/\bTBD\b/.test(ML.htmlPropio ? ML.asunto + " " + ML.htmlPropio.replace(/<[^>]+>/g, " ") : [ML.asunto, ML.titulo, ML.cuerpo, ML.botonTexto].join(" "))) { ML.msg = "El mail todavía tiene un TBD: falta completar un dato. Reemplazalo antes de enviar."; ML.msgOk = false; mlPintar(); return; }
   ML.msg = ""; ML.confirmando = true; mlPintar();
   setTimeout(() => { const i = document.getElementById("mlConfirmar"); if (i) i.focus(); }, 50);
 }
