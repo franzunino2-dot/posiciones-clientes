@@ -250,7 +250,8 @@ const textoMail = ({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl, det
 function jsonDeIA(texto, corte) {
   const t = String(texto || '').trim();
   const i = t.indexOf('{'), j = t.lastIndexOf('}');
-  if (i < 0 || j <= i) {
+  if (i >= 0 && j <= i) throw new Error('La respuesta de la IA quedó cortada por largo. Acorten la indicación o prueben de nuevo.');
+  if (i < 0) {
     throw new Error(t ? `La IA contestó con texto en vez de armar el mail: "${t.replace(/\s+/g, ' ').slice(0, 220)}". Agreguen en la indicación el dato que pide o reformulenla.` : 'La IA devolvió una respuesta vacía. Prueben de nuevo.');
   }
   try { return JSON.parse(t.slice(i, j + 1)); } catch (e) {
