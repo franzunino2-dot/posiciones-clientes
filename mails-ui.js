@@ -4,7 +4,7 @@ const ML = {
   estado: null, dest: null, managers: [], grupos: [],
   sel: new Set(), indiv: new Set(), gsel: new Set(), busca: "", res: [], gnombre: "",
   asunto: "", titulo: "", segmento: "", cuerpo: "", botonTexto: "", botonUrl: "", instr: "", adj: [], bajas: [], bajaMail: "",
-  redactando: false, msg: "", msgOk: true, prueba: "", envios: [], confirmando: false, vistaTimer: null, pollTimer: null,
+  redactando: false, msg: "", msgOk: true, prueba: "", envios: [], det: null, detData: null, confirmando: false, vistaTimer: null, pollTimer: null,
 };
 const ML_SEGMENTOS = ["Empresas", "Financiamiento PyME", "Banca Privada", "Institucionales"];
 const mlAuth = () => ({ Authorization: "Bearer " + sesion.token, "Content-Type": "application/json" });
@@ -74,7 +74,6 @@ function mlPintar() {
   const e = ML.estado, lista = mlLista();
   const puede = e.smtp;
   const cuentas = lista.reduce((a, d) => a + d.cuentas.length, 0);
-  const enCurso = ML.envios.find(x => x.estado === "enviando");
   el.innerHTML = `
     <div class="mk-cab">
       <div><span class="mk-sup">PANEL ALYC</span><h1>Mails a clientes</h1><span class="mk-sub">Redactá con IA, mirá cómo queda, probalo en tu mail y enviá a los clientes de Equanima.</span></div>
@@ -137,7 +136,7 @@ function mlPintar() {
           </div>
           ${ML.bajas.length ? `<div class="ml-res">${ML.bajas.map((b, i) => `<div class="ml-fila"><span class="ml-n">${mlEsc(b.nombre || "(no es cliente)")}</span><span class="mk-nota">${mlEsc(b.email)}</span><button class="ml-baja" onclick="mlReactivar(${i})">Volver a incluir</button></div>`).join("")}</div>` : `<p class="mk-nota" style="margin:0">Nadie dado de baja por ahora.</p>`}
         </section>
-        <section class="mk-card">
+        <section class="mk-card" id="mlPaso4">
           <h3>4 · PROBAR Y ENVIAR</h3>
           ${ML.msg ? `<p class="${ML.msgOk ? "pos" : "neg"}" style="margin:0 0 10px;font-size:13px">${mlEsc(ML.msg)}</p>` : ""}
           <div class="mk-pills" style="margin-bottom:6px">
@@ -154,11 +153,11 @@ function mlPintar() {
                 <button onclick="ML.confirmando=false; mlPintar()">Cancelar</button>
               </div>
             </div>` : `
-            <button class="btn-primary" onclick="mlPedirConfirmacion()" ${puede && e.masivo && lista.length && !enCurso ? "" : "disabled"}>Enviar a ${lista.length} destinatarios…</button>
+            <button id="mlBtnEnviar" class="btn-primary" onclick="mlPedirConfirmacion()" ${mlPuedeEnviar() ? "" : "disabled"}>Enviar a ${lista.length} destinatarios…</button>
             ${!e.masivo ? `<p class="mk-nota" style="margin:8px 0 0">El envío a varios está apagado: se habilita con <b>MAIL_ENVIO_MASIVO=1</b> en el .env, cuando cumplimiento lo haya aprobado.</p>` : ""}
-            ${enCurso ? `<p class="mk-nota" style="margin:8px 0 0">Hay un envío en curso.</p>` : ""}`}
+            <p id="mlNotaCurso" class="mk-nota" style="margin:8px 0 0">${mlNotaCurso()}</p>`}
         </section>
-        ${ML.envios.length ? `<section class="mk-card"><h3>ENVÍOS RECIENTES</h3><div class="table-wrap"><table><thead><tr><th>Asunto</th><th>Estado</th><th>Enviados</th><th>Fallidos</th><th>Inicio</th></tr></thead><tbody>${ML.envios.map(x => `<tr><td>${mlEsc(x.asunto)}</td><td>${x.estado === "enviando" ? "Enviando…" : x.estado === "terminado" ? "Terminado" : "Error"}</td><td>${x.enviados} de ${x.total}</td><td class="${x.fallidos ? "neg" : ""}">${x.fallidos}</td><td>${new Date(x.inicio).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+        <div id="mlEnviosBox">${mlHtmlEnvios()}</div>
       </div>
       <div class="ml-vista"><section class="mk-card" style="position:sticky;top:12px"><h3>ASÍ LO VA A VER EL CLIENTE</h3><iframe id="mlFrame" title="Vista previa del mail" sandbox="" style="width:100%;height:720px;border:1px solid var(--border);background:#edf1f4"></iframe></section></div>
     </div>`;
@@ -284,7 +283,7 @@ async function mlEnviar() {
   try {
     // Se manda la lista ya resuelta (managers, grupos y elegidos a mano), el servidor la vuelve a filtrar por bajas y validez.
     const j = await mlApi("enviar", { ...mlMail(), adjuntos: mlAdjuntos(), emails: mlHayFiltro() ? mlLista().map(d => d.email) : undefined, confirmar: Number(n) });
-    if (j.ok) { ML.msg = `Envío iniciado a ${j.total} mails. Sale por tandas: podés seguir el avance abajo.`; ML.msgOk = true; ML.confirmando = false; mlEnvios(); }
+    if (j.ok) { ML.msg = `Envío iniciado a ${j.total} mails. Sale por tandas: podés seguir el avance abajo.`; ML.msgOk = true; ML.confirmando = false; mlPintar(); await mlEnvios(); return; }
     else { ML.msg = j.error; ML.msgOk = false; }
   } catch (e) { ML.msg = "No se pudo iniciar el envío: " + e.message; ML.msgOk = false; }
   mlPintar();
@@ -293,5 +292,107 @@ async function mlEnviar() {
 async function mlEnvios() {
   try { const j = await mlApi("envios"); if (j.ok) ML.envios = j.envios; } catch (e) { /* sin lista */ }
   clearTimeout(ML.pollTimer);
-  if (ML.envios.some(x => x.estado === "enviando")) ML.pollTimer = setTimeout(async () => { await mlEnvios(); if (vistaActual === "mails" && !ML.confirmando) { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) mlPintar(); } }, 3000);
+  if (ML.det && (!ML.detData || ML.envios.some(x => x.id === ML.det && x.estado === "enviando") || (ML.detData.enCurso))) await mlCargarDetalle();
+  mlRefrescarEnvios();
+  if (ML.envios.some(x => x.estado === "enviando")) ML.pollTimer = setTimeout(mlEnvios, 3000);
+}
+
+// Avance del envío: se actualiza en su lugar, sin redibujar el resto (no pisa lo que se está escribiendo).
+const ML_ESTADOS = { enviando: "Enviando…", terminado: "Terminado", cortado: "Cortado", error: "Error" };
+const mlFecha = ts => ts ? new Date(ts).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" }) : "";
+function mlHtmlEnvios() {
+  if (!ML.envios.length) return "";
+  return `<section class="mk-card"><h3>HISTORIAL DE ENVÍOS</h3>
+    <p class="mk-nota" style="margin:0 0 10px">Sale del registro del servidor (mercado/mails-envios.jsonl), así que se mantiene aunque recargues o se reinicie el servidor. "Recibido" quiere decir que el servidor de correo lo aceptó.</p>
+    <div class="table-wrap"><table><thead><tr><th>Inicio</th><th>Asunto</th><th>Estado</th><th>Recibidos</th><th>Fallidos</th><th></th></tr></thead><tbody>${ML.envios.map(x => `<tr${ML.det === x.id ? ' class="ml-sel"' : ""}><td>${mlFecha(x.inicio)}</td><td>${mlEsc(x.asunto)}<div class="mk-nota">${mlEsc(x.por)}</div></td><td class="${x.estado === "cortado" || x.estado === "error" ? "neg" : x.estado === "terminado" ? "pos" : ""}">${ML_ESTADOS[x.estado] || x.estado}</td><td>${x.enviados} de ${x.total}</td><td class="${x.fallidos ? "neg" : ""}">${x.fallidos}</td><td><button onclick="mlVerEnvio('${mlEsc(x.id)}')">${ML.det === x.id ? "Cerrar" : "Ver detalle"}</button></td></tr>`).join("")}</tbody></table></div>
+    ${ML.det ? mlHtmlDetalle() : ""}</section>`;
+}
+
+// Los que no lo recibieron: los que fallaron más los que no se llegaron a mandar. Si el envío es anterior a que se
+// guardara la lista de destinatarios, los "sin enviar" se estiman contra todos los clientes de hoy (se avisa).
+function mlPendientes() {
+  const d = ML.detData; if (!d) return { lista: [], estimado: false };
+  if (d.sinEnviar) return { lista: [...d.fallaron, ...d.sinEnviar], estimado: false };
+  const ya = new Set([...d.recibieron, ...d.fallaron].map(x => x.email));
+  const resto = (ML.dest || []).filter(x => x.valido && !x.baja && !ya.has(x.email)).map(x => ({ email: x.email, nombre: x.nombre }));
+  return { lista: [...d.fallaron, ...resto], estimado: true };
+}
+
+function mlHtmlDetalle() {
+  const d = ML.detData;
+  if (!d) return `<p class="mk-nota">Cargando el detalle…</p>`;
+  if (d.error) return `<p class="neg">${mlEsc(d.error)}</p>`;
+  const e = d.envio, p = mlPendientes();
+  const base = (ML.dest || []).filter(x => x.valido && !x.baja).length;
+  const fila = (x, extra) => `<div class="ml-fila"><span class="ml-n">${mlEsc(x.nombre || "(sin nombre)")}</span><span class="mk-nota">${mlEsc(x.email)}</span>${extra ? `<span class="mk-nota">${extra}</span>` : ""}</div>`;
+  const fallo = new Set(d.fallaron.map(x => x.email));
+  return `<div class="ml-det">
+    <h4 class="ml-sub">${mlEsc(e.asunto)} · ${mlFecha(e.inicio)}</h4>
+    <p style="margin:0 0 8px;font-size:14px"><b class="pos">${d.recibieron.length}</b> lo recibieron · <b class="${d.fallaron.length ? "neg" : ""}">${d.fallaron.length}</b> fallaron${d.sinEnviar ? ` · <b class="${d.sinEnviar.length ? "neg" : ""}">${d.sinEnviar.length}</b> no se llegaron a mandar` : ""} · de ${e.total}.</p>
+    ${e.estado === "cortado" ? `<p class="neg" style="margin:0 0 8px;font-size:13px">Este envío se cortó: el servidor se detuvo o se reinició en el medio, y no se retoma solo.${d.recibieron.length ? ` Último mail que salió: ${mlFecha(d.recibieron[d.recibieron.length - 1].ts)}` : ""}</p>` : ""}
+    ${e.estado === "error" ? `<p class="neg" style="margin:0 0 8px;font-size:13px">El envío terminó con un error.</p>` : ""}
+    ${p.estimado && p.lista.length ? `<p class="mk-nota" style="margin:0 0 8px">Este envío es de antes de que se guardara la lista de destinatarios. Los que "no lo recibieron" se calculan contra <b>todos los clientes de hoy (${base})</b>; el envío original fue a <b>${e.total}</b>.${e.total !== base ? " <b>No coinciden: revisá la lista antes de reenviar.</b>" : ""}</p>` : ""}
+    <div class="mk-pills" style="margin:0 0 10px">
+      ${p.lista.length && !d.enCurso ? `<button class="on" onclick="mlReenviar()">Preparar reenvío a los ${p.lista.length} que no lo recibieron</button>` : ""}
+      <button onclick="mlCsvEnvio()">Descargar detalle (CSV)</button>
+    </div>
+    <details ${p.lista.length ? "open" : ""}><summary><b>No lo recibieron (${p.lista.length})</b></summary><div class="ml-res">${p.lista.map(x => fila(x, fallo.has(x.email) ? "Falló: " + mlEsc(d.fallaron.find(f => f.email === x.email).error) : (p.estimado ? "No figura en el registro" : "No se mandó"))).join("") || `<p class="mk-nota">Nadie.</p>`}</div></details>
+    <details><summary><b>Lo recibieron (${d.recibieron.length})</b></summary><div class="ml-res">${d.recibieron.map(x => fila(x, mlFecha(x.ts))).join("") || `<p class="mk-nota">Nadie.</p>`}</div></details>
+  </div>`;
+}
+
+async function mlCargarDetalle() {
+  const id = ML.det; if (!id) return;
+  try { const j = await mlApi("envios/" + encodeURIComponent(id)); if (ML.det === id) ML.detData = j.ok ? j : { error: j.error }; }
+  catch (e) { if (ML.det === id) ML.detData = { error: "No se pudo cargar el detalle: " + e.message }; }
+}
+async function mlVerEnvio(id) {
+  if (ML.det === id) { ML.det = null; ML.detData = null; mlRefrescarEnvios(); return; }
+  ML.det = id; ML.detData = null; mlRefrescarEnvios();
+  await mlCargarDetalle(); mlRefrescarEnvios();
+}
+
+// Deja elegidos a mano solo a los que no lo recibieron y, si el envío guardó el texto, lo carga en el editor.
+// No envía nada: hay que pasar por la confirmación de siempre.
+function mlReenviar() {
+  const d = ML.detData, p = mlPendientes(); if (!d || !p.lista.length) return;
+  const m = d.envio.mail;
+  if (m && (ML.cuerpo.trim() || ML.asunto.trim()) && (ML.cuerpo !== m.cuerpo || ML.asunto !== m.asunto) && !confirm("Se va a reemplazar el mail que tenés en el editor por el de este envío. ¿Seguir?")) return;
+  ML.sel.clear(); ML.gsel.clear(); ML.indiv = new Set(p.lista.map(x => x.email)); ML.confirmando = false;
+  if (m) Object.assign(ML, { asunto: m.asunto || "", titulo: m.titulo || "", segmento: m.segmento || "", cuerpo: m.cuerpo || "", botonTexto: m.botonTexto || "", botonUrl: m.botonUrl || "" });
+  const avisos = [];
+  if (!m) avisos.push(`Este envío no guardó el texto: volvé a cargar el mail "${d.envio.asunto}" (podés copiarlo de la prueba que te llegó)`);
+  if (d.envio.adjuntos && d.envio.adjuntos.length) avisos.push(`volvé a adjuntar: ${d.envio.adjuntos.join(", ")}`);
+  ML.msg = `Listo: quedaron elegidos los ${mlLista().length} que no lo recibieron.${avisos.length ? " " + avisos.join("; ") + "." : ""} Revisá y enviá.`; ML.msgOk = !avisos.length;
+  mlPintar();
+  const s = document.getElementById("mlPaso4"); if (s) s.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function mlCsvEnvio() {
+  const d = ML.detData; if (!d || d.error) return;
+  const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const filas = [["email", "nombre", "estado", "detalle"]];
+  d.recibieron.forEach(x => filas.push([x.email, x.nombre, "recibido", x.ts]));
+  d.fallaron.forEach(x => filas.push([x.email, x.nombre, "falló", x.error]));
+  const fallo = new Set(d.fallaron.map(x => x.email));
+  mlPendientes().lista.filter(x => !fallo.has(x.email)).forEach(x => filas.push([x.email, x.nombre, mlPendientes().estimado ? "no recibido (estimado)" : "no se mandó", ""]));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + filas.map(f => f.map(q).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  a.download = `envio-${d.envio.inicio.slice(0, 10)}-${d.envio.id}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function mlEnCurso() { return ML.envios.find(x => x.estado === "enviando"); }
+function mlPuedeEnviar() { const e = ML.estado; return !!(e && e.smtp && e.masivo && mlLista().length && !mlEnCurso()); }
+function mlNotaCurso() { const t = mlEnCurso(); return t ? `Hay un envío en curso: ${t.enviados} de ${t.total} enviados${t.fallidos ? `, ${t.fallidos} fallidos` : ""}.` : ""; }
+function mlRefrescarEnvios() {
+  if (typeof vistaActual !== "undefined" && vistaActual !== "mails") return;
+  const box = document.getElementById("mlEnviosBox");
+  if (box) { // conserva qué listas estaban abiertas y su scroll
+    const ab = [...box.querySelectorAll("details")].map(x => x.open), sc = [...box.querySelectorAll(".ml-res")].map(x => x.scrollTop);
+    box.innerHTML = mlHtmlEnvios();
+    if (ab.length) box.querySelectorAll("details").forEach((x, i) => { if (i < ab.length) x.open = ab[i]; });
+    box.querySelectorAll(".ml-res").forEach((x, i) => { if (i < sc.length) x.scrollTop = sc[i]; });
+  }
+  const b = document.getElementById("mlBtnEnviar"); if (b) b.disabled = !mlPuedeEnviar();
+  const n = document.getElementById("mlNotaCurso"); if (n) n.textContent = mlNotaCurso();
 }
