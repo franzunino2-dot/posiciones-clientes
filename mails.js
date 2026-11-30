@@ -245,6 +245,20 @@ const textoMail = ({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl, det
   `\n--\nEste mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.\n${transaccional ? 'Este mail se envía a propósito de una operación de su cuenta comitente.' : 'Si no desean recibir más comunicaciones, respondan este mail con la palabra BAJA.'}`,
 ].join('\n');
 
+// Llamada a la API de Anthropic que reintenta una vez si vuelve sin texto (a veces el modelo devuelve la respuesta vacía) y deja en el log
+// del servidor qué devolvió (motivo de corte, tipos de bloque y consumo) para saber por qué cuando se repite.
+const textoDeIA = r => ((r && r.data && r.data.content) || []).map(b => b.text || '').join('').trim();
+async function postIA(url, cuerpo, opciones) {
+  let r = await axios.post(url, cuerpo, opciones);
+  for (let intento = 1; intento <= 2 && !textoDeIA(r); intento++) {
+    const d = (r && r.data) || {};
+    console.log('[mails] la IA devolvió vacío:', JSON.stringify({ stop_reason: d.stop_reason, bloques: (d.content || []).map(b => b.type), usage: d.usage, intento }));
+    await new Promise(ok => setTimeout(ok, 1500));
+    r = await axios.post(url, cuerpo, opciones);
+  }
+  return r;
+}
+
 // El JSON que devuelve la IA. Si no hay JSON (la IA contestó con texto: pide un dato que falta, se niega, o devolvió vacío) o quedó cortado,
 // el error dice qué pasó en vez de "Unexpected end of JSON input", y muestra lo que contestó para que se sepa qué le faltó.
 function jsonDeIA(texto, corte) {
@@ -252,7 +266,7 @@ function jsonDeIA(texto, corte) {
   const i = t.indexOf('{'), j = t.lastIndexOf('}');
   if (i >= 0 && j <= i) throw new Error('La respuesta de la IA quedó cortada por largo. Acorten la indicación o prueben de nuevo.');
   if (i < 0) {
-    throw new Error(t ? `La IA contestó con texto en vez de armar el mail: "${t.replace(/\s+/g, ' ').slice(0, 220)}". Agreguen en la indicación el dato que pide o reformulenla.` : 'La IA devolvió una respuesta vacía. Prueben de nuevo.');
+    throw new Error(t ? `La IA contestó con texto en vez de armar el mail: "${t.replace(/\s+/g, ' ').slice(0, 220)}". Agreguen en la indicación el dato que pide o reformulenla.` : `La IA devolvió una respuesta vacía${corte ? ' (motivo: ' + corte + ')' : ''}. Prueben de nuevo; si se repite, avísenme.`);
   }
   try { return JSON.parse(t.slice(i, j + 1)); } catch (e) {
     throw new Error(corte === 'max_tokens' ? 'La respuesta de la IA quedó cortada por largo. Acorten la indicación o prueben de nuevo.' : 'La IA devolvió un formato que no se pudo leer. Prueben de nuevo.');
@@ -412,7 +426,7 @@ Estructura del mail:
 - "segmento": solo si es un mail comercial, uno de: Empresas, Financiamiento PyME, Banca Privada, Institucionales. Si no, "".
 - "boton_texto" y "boton_url": solo si el mail pide una acción concreta (por ejemplo coordinar una reunión). Un solo botón. Si no hay destino, boton_url queda "" (se usa info@equanimasecurities.com). Si no corresponde botón, ambos "".
 Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caracteres", "titulo": "...", "segmento": "", "cuerpo": "...", "boton_texto": "", "boton_url": ""}.`;
-      const r = await axios.post('https://api.anthropic.com/v1/messages', {
+      const r = await postIA('https://api.anthropic.com/v1/messages', {
         model: MODELO_IA, max_tokens: 1800, system: sistema,
         messages: [{ role: 'user', content: borrador ? `Mejorá este borrador según la indicación.\n\nIndicación: ${instruccion}\n\nBorrador:\n${borrador}` : `Redactá el mail. Lo que hay que comunicar: ${instruccion}` }],
       }, { headers: { 'x-api-key': c.ia, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', ...(c.iaEspacio ? { 'anthropic-workspace-id': c.iaEspacio } : {}) }, timeout: 60000 });
@@ -550,7 +564,7 @@ Reglas que no se rompen:
 Devolvé SOLO JSON válido con estas claves:
 {"asunto": "hasta 80 caracteres, con el tipo de operación y el activo o monto", "titulo": "Confirmación de ...", "intro": "una o dos oraciones que expliquen qué operación se les propone confirmar", "detalle": [{"etiqueta": "Cuenta comitente", "valor": "..."}], "nota": "una aclaración corta opcional (plazo de liquidación, horario) o vacío"}
 El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cuenta comitente, Operación, Activo o fondo, Cantidad o monto, Precio o valor de la cuotaparte, Moneda, Fecha de concertación, Fecha de liquidación, Cuenta bancaria de destino. Usá solo las filas que correspondan a lo que te pasan.`;
-      const r = await axios.post("https://api.anthropic.com/v1/messages", {
+      const r = await postIA("https://api.anthropic.com/v1/messages", {
         model: MODELO_IA, max_tokens: 1500, system: sistema,
         messages: [{ role: "user", content: `Hoy es ${fechaLarga(0)} y mañana es ${fechaLarga(1)}. Si en los datos aparece "hoy" o "mañana", escribí la fecha completa con esas fechas; no inventes ninguna otra.\nCliente: ${cliente || "TBD"}. Cuenta comitente: ${cuenta || "TBD"}. Tipo de operación: ${tipo || "a definir"}.\nDatos de la operación que hay que informar: ${instruccion}` }],
       }, { headers: { "x-api-key": c.ia, "anthropic-version": "2023-06-01", "content-type": "application/json", ...(c.iaEspacio ? { "anthropic-workspace-id": c.iaEspacio } : {}) }, timeout: 60000 });
