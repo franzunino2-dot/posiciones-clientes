@@ -28,6 +28,15 @@ const LOG = path.join(DIR, 'mails-envios.jsonl');
 const BAJAS = path.join(DIR, 'mails-baja.json');
 const GRUPOS = path.join(DIR, 'mails-grupos.json');
 const DIFUSION = path.join(DIR, 'mails-difusion.json');
+// Contactos fijos por cuenta: en las confirmaciones de operaciones de esa cuenta salen siempre con estos mails (para: se suman al destinatario,
+// cc: se suman a la copia). { "<cuenta>": { nombre, para: [...], cc: [...] } }. Se edita a mano; el servidor lo lee en cada envío.
+const CONTACTOS = path.join(DIR, 'mails-contactos.json');
+function leerContactos() {
+  let x = {};
+  try { x = JSON.parse(fs.readFileSync(CONTACTOS, 'utf8')) || {}; } catch (e) { return {}; }
+  const lista = v => [...new Set((Array.isArray(v) ? v : []).map(m => String(m).trim().toLowerCase()).filter(m => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m)))];
+  return Object.fromEntries(Object.entries(x).map(([cuenta, c]) => [String(cuenta), { nombre: (c && c.nombre) || '', para: lista(c && c.para), cc: lista(c && c.cc) }]));
+}
 // Imágenes del mail (PNG de alta resolución de la marca): viajan como adjuntos en línea (cid) y en la vista previa van incrustadas.
 const IMAGENES = {
   'logo-blanco': path.join(__dirname, 'mail-logo-blanco.png'),
@@ -312,7 +321,7 @@ function registrar(app, { requireAuth, comitentes }) {
   app.get('/api/mails/estado', requireAuth, soloAlyc, async (req, res) => {
     const c = cfg(); const d = await destinatarios();
     res.json({
-      ok: true, smtp: smtpListo(c), desde: c.from || null, conf: { desde: c.confFrom || null, cc: c.confCc, listo: confListo(c), propia: !!(c.confUser && c.confPass) }, ia: !!c.ia, masivo: c.masivo, lote: c.lote,
+      ok: true, smtp: smtpListo(c), desde: c.from || null, contactos: leerContactos(), conf: { desde: c.confFrom || null, cc: c.confCc, listo: confListo(c), propia: !!(c.confUser && c.confPass) }, ia: !!c.ia, masivo: c.masivo, lote: c.lote,
       faltan: [...(smtpListo(c) ? [] : ['MAIL_SMTP_HOST, MAIL_SMTP_USER, MAIL_SMTP_PASS y MAIL_FROM']), ...(c.ia ? [] : ['ANTHROPIC_API_KEY (para redactar con IA)'])],
       destinatarios: { enLista: d.filter(x => x.enLista && x.valido && !x.baja).length, hayLista: !!leerDifusion(), mails: d.length, validos: d.filter(x => x.valido && !x.baja).length, bajas: d.filter(x => x.baja).length, invalidos: d.filter(x => !x.valido).length },
     });
@@ -548,16 +557,20 @@ El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cu
     const adjuntos = Object.entries(IMAGENES).filter(([, p]) => fs.existsSync(p)).map(([cid, p]) => ({ filename: cid + '.png', path: p, cid }));
     // Sale con las credenciales de la casilla de quien opera (o, con alias, las de difusión); siempre con copia visible al backoffice.
     const cred = c.confUser && c.confPass ? { user: c.confUser, pass: c.confPass } : { user: c.user, pass: c.pass };
-    const cc = c.confCc.filter(x => x !== a);
+    // Contactos fijos de la cuenta (solo en envíos reales, y solo si la cuenta es del mail elegido): se suman al destinatario y a la copia.
+    const cuentaOp = limpiaLinea(b.cuenta);
+    const fijos = !prueba && cuentaOp && (await destinatarios()).some(x => x.email === a && x.cuentas.includes(cuentaOp)) ? (leerContactos()[cuentaOp] || null) : null;
+    const para = [...new Set([a, ...(fijos ? fijos.para : [])])];
+    const cc = [...new Set([...c.confCc, ...(fijos ? fijos.cc : [])])].filter(x => !para.includes(x));
     try {
       await transporte({ ...c, ...cred }).sendMail({
-        from: c.confFrom, to: a, cc: cc.length ? cc : undefined,
+        from: c.confFrom, to: para, cc: cc.length ? cc : undefined,
         subject: (prueba ? '[PRUEBA] ' : '') + mail.asunto,
         html: htmlMail({ ...mail, saludo: 'Estimados:' }), text: textoMail({ ...mail, saludo: 'Estimados:' }), attachments: adjuntos,
         headers: { 'X-Equanima-Origen': 'posiciones-clientes', 'X-Equanima-Tipo': 'confirmacion-operacion' },
       });
-      anotar({ ts: new Date().toISOString(), tipo: prueba ? 'confirmacion-prueba' : 'confirmacion', por: req.sesion.email, a, cc, desde: c.confFrom, cuenta: limpiaLinea(b.cuenta), cliente: limpiaLinea(b.cliente), operacion: limpiaLinea(b.tipo), asunto: mail.asunto });
-      res.json({ ok: true, enviado: a, cc, desde: c.confFrom });
+      anotar({ ts: new Date().toISOString(), tipo: prueba ? 'confirmacion-prueba' : 'confirmacion', por: req.sesion.email, a, para, cc, desde: c.confFrom, cuenta: limpiaLinea(b.cuenta), cliente: limpiaLinea(b.cliente), operacion: limpiaLinea(b.tipo), asunto: mail.asunto });
+      res.json({ ok: true, enviado: a, para, cc, desde: c.confFrom });
     } catch (e) { res.status(502).json({ ok: false, error: 'No se pudo enviar: ' + String(e.message).slice(0, 200) }); }
   });
 
@@ -581,4 +594,4 @@ El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cu
   });
 }
 
-module.exports = { registrar, htmlMail, htmlVista, nombrePila, enviarUno, prepararHtmlPropio };
+module.exports = { registrar, htmlMail, htmlVista, nombrePila, enviarUno, prepararHtmlPropio, leerContactos };

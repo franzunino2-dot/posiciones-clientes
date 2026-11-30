@@ -445,7 +445,7 @@ function mlPintarConf() {
         <section class="mk-card">
           <h3>4 · ENVIAR</h3>
           ${cf.msg ? `<p class="${cf.msgOk ? "pos" : "neg"}" style="margin:0 0 10px;font-size:13px">${mlEsc(cf.msg)}</p>` : ""}
-          <div class="ml-confirma" style="margin-bottom:14px"><p style="margin:0;font-size:14px">Sale desde <b>${mlEsc((e.conf && e.conf.desde) || "(sin configurar)")}</b>${e.conf && e.conf.cc && e.conf.cc.length ? ` con copia a <b>${e.conf.cc.map(mlEsc).join(", ")}</b>` : ""}. El OK del cliente te llega por respuesta a esa casilla.</p></div>
+          <div class="ml-confirma" style="margin-bottom:14px"><p style="margin:0;font-size:14px">Sale desde <b>${mlEsc((e.conf && e.conf.desde) || "(sin configurar)")}</b>${e.conf && e.conf.cc && e.conf.cc.length ? ` con copia a <b>${e.conf.cc.map(mlEsc).join(", ")}</b>` : ""}. El OK del cliente te llega por respuesta a esa casilla.</p>${(() => { const k = e.contactos && ML.cf.sel && e.contactos[ML.cf.cuenta]; return k ? `<p style="margin:8px 0 0;font-size:13px"><b>Esta cuenta tiene contactos fijos.</b> En el envío real también va <b>para</b> ${k.para.map(mlEsc).join(", ")}${k.cc.length ? ` y con <b>copia</b> a ${k.cc.map(mlEsc).join(", ")}` : ""}. La prueba sale solo a la dirección que pongas.</p>` : ""; })()}</div>
           ${e.conf && e.conf.listo ? "" : `<p class="neg" style="font-size:13px;margin:0 0 12px">Todavía no se pueden enviar confirmaciones reales desde ${mlEsc((e.conf && e.conf.desde) || "tu casilla")}: falta cargar en el .env la contraseña de aplicación de esa casilla. Mientras tanto podés armar el mail y enviar la prueba.</p>`}
           <div class="mk-pills" style="margin-bottom:6px"><input type="email" placeholder="Tu mail para la prueba" value="${mlEsc(cf.prueba)}" oninput="ML.cf.prueba=this.value" style="min-width:250px"><button onclick="mlCfProbar()" ${e.smtp ? "" : "disabled"}>Enviar prueba</button></div>
           <p class="mk-nota" style="margin:0 0 14px">La prueba sale solo a esa dirección, marcada [PRUEBA].</p>
@@ -511,7 +511,9 @@ async function mlCfEnviar() {
   const cf = ML.cf, s = cf.sel, err = mlCfControl(false);
   if (!s) return;
   if (err) { cf.msg = err; cf.msgOk = false; return mlPintarConf(); }
-  if (!confirm(`Vas a enviar "${cf.asunto}" a ${s.nombre || s.email} (${s.email}) para que confirme la operación. ¿Enviar?`)) return;
+  const fijos = (ML.estado.contactos || {})[cf.cuenta];
+  const dest = fijos ? [...new Set([s.email, ...fijos.para])].join(", ") + (fijos.cc.length ? `\nCon copia: ${[...new Set([...((ML.estado.conf && ML.estado.conf.cc) || []), ...fijos.cc])].join(", ")}` : "") : `${s.nombre || s.email} (${s.email})`;
+  if (!confirm(`Vas a enviar "${cf.asunto}" a ${dest} para que confirme la operación. ¿Enviar?`)) return;
   cf.enviando = true; cf.msg = ""; mlPintarConf();
   try {
     const j = await mlApi("confirmacion/enviar", { ...mlCfMail(), a: s.email, cliente: s.nombre, cuenta: cf.cuenta, tipo: cf.tipo });
