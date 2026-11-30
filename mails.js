@@ -449,13 +449,23 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     if (!(Array.isArray(emails) && emails.length) && !mail.todos) lista = lista.filter(d => d.enLista);
     if (Array.isArray(managers) && managers.length) lista = lista.filter(d => d.managers.some(m => managers.map(String).includes(m)));
     if (Array.isArray(emails) && emails.length) { const set = new Set(emails.map(x => String(x).toLowerCase())); lista = lista.filter(d => set.has(d.email)); }
-    if (!lista.length) return res.status(400).json({ ok: false, error: 'No hay destinatarios con esos filtros.' });
+    // Retomar un envío cortado: se descuenta a quienes ya recibieron ese envío (aunque la selección del panel los incluya).
+    let reanudaDe = null;
+    if (mail.reanudar) {
+      const previo = enviosDelLog()[String(mail.reanudar)];
+      if (!previo) return res.status(400).json({ ok: false, error: 'El envío que se quiere retomar no existe.' });
+      if (previo.fin) return res.status(400).json({ ok: false, error: 'Ese envío terminó: no hay nada que retomar.' });
+      lista = lista.filter(d => !previo.ok.has(d.email));
+      reanudaDe = previo.id;
+    }
+    if (!lista.length) return res.status(400).json({ ok: false, error: reanudaDe ? 'A todos los de la lista ya les llegó ese envío.' : 'No hay destinatarios con esos filtros.' });
     const adj = prepararAdjuntos(mail.adjuntos);
     if (adj.error) return res.status(400).json({ ok: false, error: adj.error });
     if (Number(confirmar) !== lista.length) return res.status(400).json({ ok: false, error: `Para enviar tenés que confirmar la cantidad exacta de destinatarios: son ${lista.length}.`, destinatarios: lista.length });
     const id = 'e' + Date.now();
     const t = trabajos[id] = { id, estado: 'enviando', total: lista.length, enviados: 0, fallidos: 0, asunto: limpiaLinea(asunto), por: req.sesion.email, inicio: new Date().toISOString(), errores: [], adjuntos: adj.files.map(f => f.filename) };
-    anotar({ ts: t.inicio, tipo: 'inicio', id, por: t.por, asunto: t.asunto, total: t.total, adjuntos: t.adjuntos, htmlPropio: !!propio });
+    anotar({ ts: t.inicio, tipo: 'inicio', id, por: t.por, asunto: t.asunto, total: t.total, adjuntos: t.adjuntos, htmlPropio: !!propio, ...(reanudaDe ? { reanudaDe } : {}) });
+    if (reanudaDe) anotar({ ts: t.inicio, tipo: 'reanudado', id: reanudaDe, por: id });
     res.json({ ok: true, id, total: t.total });
     // Segundo plano: tandas de MAIL_LOTE con pausa; un fallo no frena al resto.
     (async () => {
@@ -581,8 +591,38 @@ El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cu
     res.json({ ok: true, confirmaciones: rec });
   });
 
+  // Lo que dejó el log de envíos, por id de envío. Sirve para ver los envíos que se cortaron (el servidor se reinició o cayó a mitad de camino:
+  // no tienen "fin") y para saber a quiénes ya les llegó el mail.
+  function enviosDelLog() {
+    const por = {};
+    let lineas = [];
+    try { lineas = fs.readFileSync(LOG, 'utf8').split('\n'); } catch (e) { return por; }
+    for (const l of lineas) {
+      let x; try { x = JSON.parse(l); } catch (e) { continue; }
+      if (!x || !x.id) continue;
+      const t = por[x.id] || (por[x.id] = { id: x.id, ok: new Set(), fallidos: [], fin: null, reanudado: false });
+      if (x.tipo === 'inicio') Object.assign(t, { asunto: x.asunto, total: x.total, inicio: x.ts, por: x.por });
+      else if (x.tipo === 'ok') t.ok.add(x.a);
+      else if (x.tipo === 'error') t.fallidos.push(x.a);
+      else if (x.tipo === 'fin') t.fin = x.ts;
+      else if (x.tipo === 'reanudado') t.reanudado = true;
+    }
+    return por;
+  }
   app.get('/api/mails/envios', requireAuth, soloAlyc, (req, res) => {
-    res.json({ ok: true, envios: Object.values(trabajos).sort((a, b) => b.inicio.localeCompare(a.inicio)).slice(0, 10) });
+    const log = enviosDelLog(), vivos = { ...trabajos };
+    const delLog = Object.values(log).filter(t => t.inicio && !vivos[t.id]).map(t => ({
+      id: t.id, asunto: t.asunto, total: t.total, enviados: t.ok.size, fallidos: t.fallidos.length, inicio: t.inicio, por: t.por, errores: [],
+      estado: t.fin ? 'terminado' : t.reanudado ? 'reanudado' : 'cortado',
+    }));
+    const todos = [...Object.values(vivos), ...delLog].sort((a, b) => b.inicio.localeCompare(a.inicio)).slice(0, 10);
+    res.json({ ok: true, envios: todos });
+  });
+  // Mails a los que ya les llegó un envío (para retomar uno cortado sin repetirle el mail a nadie).
+  app.get('/api/mails/envio/:id/ok', requireAuth, soloAlyc, (req, res) => {
+    const t = enviosDelLog()[req.params.id];
+    if (!t) return res.status(404).json({ ok: false, error: 'Ese envío no existe.' });
+    res.json({ ok: true, id: t.id, asunto: t.asunto, total: t.total, emails: [...t.ok] });
   });
 
   app.post('/api/mails/baja', requireAuth, soloAlyc, (req, res) => {
