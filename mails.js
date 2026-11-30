@@ -245,6 +245,19 @@ const textoMail = ({ titulo, segmento, cuerpo, saludo, botonTexto, botonUrl, det
   `\n--\nEste mensaje tiene carácter meramente informativo. No constituye una recomendación de inversión, ni una oferta de compra o venta de valores negociables.\n${transaccional ? 'Este mail se envía a propósito de una operación de su cuenta comitente.' : 'Si no desean recibir más comunicaciones, respondan este mail con la palabra BAJA.'}`,
 ].join('\n');
 
+// El JSON que devuelve la IA. Si no hay JSON (la IA contestó con texto: pide un dato que falta, se niega, o devolvió vacío) o quedó cortado,
+// el error dice qué pasó en vez de "Unexpected end of JSON input", y muestra lo que contestó para que se sepa qué le faltó.
+function jsonDeIA(texto, corte) {
+  const t = String(texto || '').trim();
+  const i = t.indexOf('{'), j = t.lastIndexOf('}');
+  if (i < 0 || j <= i) {
+    throw new Error(t ? `La IA contestó con texto en vez de armar el mail: "${t.replace(/\s+/g, ' ').slice(0, 220)}". Agreguen en la indicación el dato que pide o reformulenla.` : 'La IA devolvió una respuesta vacía. Prueben de nuevo.');
+  }
+  try { return JSON.parse(t.slice(i, j + 1)); } catch (e) {
+    throw new Error(corte === 'max_tokens' ? 'La respuesta de la IA quedó cortada por largo. Acorten la indicación o prueben de nuevo.' : 'La IA devolvió un formato que no se pudo leer. Prueben de nuevo.');
+  }
+}
+
 // Los mails de Equanima se escriben siempre en plural: el saludo es "Estimados:" para todos.
 const saludoDe = () => 'Estimados:';
 // Los campos del mail tal como llegan del panel, con el título por defecto igual al asunto.
@@ -403,7 +416,7 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
         messages: [{ role: 'user', content: borrador ? `Mejorá este borrador según la indicación.\n\nIndicación: ${instruccion}\n\nBorrador:\n${borrador}` : `Redactá el mail. Lo que hay que comunicar: ${instruccion}` }],
       }, { headers: { 'x-api-key': c.ia, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', ...(c.iaEspacio ? { 'anthropic-workspace-id': c.iaEspacio } : {}) }, timeout: 60000 });
       const texto = ((r.data && r.data.content) || []).map(b => b.text || '').join('').trim();
-      const json = JSON.parse(texto.slice(texto.indexOf('{'), texto.lastIndexOf('}') + 1));
+      const json = jsonDeIA(texto, r.data && r.data.stop_reason);
       if (!json.asunto || !json.cuerpo) throw new Error('La IA no devolvió asunto y cuerpo');
       const m = campos({ asunto: String(json.asunto).slice(0, 90), titulo: json.titulo, segmento: json.segmento, cuerpo: json.cuerpo, botonTexto: json.boton_texto, botonUrl: json.boton_url });
       res.json({ ok: true, asunto: m.asunto.slice(0, 90), titulo: m.titulo.slice(0, 100), segmento: m.segmento, cuerpo: m.cuerpo, botonTexto: m.botonTexto, botonUrl: m.botonUrl });
@@ -541,7 +554,7 @@ El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cu
         messages: [{ role: "user", content: `Hoy es ${fechaLarga(0)} y mañana es ${fechaLarga(1)}. Si en los datos aparece "hoy" o "mañana", escribí la fecha completa con esas fechas; no inventes ninguna otra.\nCliente: ${cliente || "TBD"}. Cuenta comitente: ${cuenta || "TBD"}. Tipo de operación: ${tipo || "a definir"}.\nDatos de la operación que hay que informar: ${instruccion}` }],
       }, { headers: { "x-api-key": c.ia, "anthropic-version": "2023-06-01", "content-type": "application/json", ...(c.iaEspacio ? { "anthropic-workspace-id": c.iaEspacio } : {}) }, timeout: 60000 });
       const texto = ((r.data && r.data.content) || []).map(x => x.text || "").join("").trim();
-      const json = JSON.parse(texto.slice(texto.indexOf("{"), texto.lastIndexOf("}") + 1));
+      const json = jsonDeIA(texto, r.data && r.data.stop_reason);
       const out = camposConf({ asunto: String(json.asunto || "").slice(0, 100), titulo: json.titulo, intro: json.intro, detalle: json.detalle, nota: json.nota });
       if (!out.asunto || !out.detalle.length) throw new Error("La IA no devolvió el asunto y el detalle de la operación");
       if (cuenta && !out.detalle.some(x => /comitente/i.test(x.k))) out.detalle.unshift({ k: "Cuenta comitente", v: cuenta });
