@@ -606,6 +606,10 @@
   .ml-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 520px); gap: 18px; align-items: start; }
   @media (max-width: 1180px) { .ml-grid { grid-template-columns: 1fr; } }
   #mlNotaCurso:empty { display: none; }
+  .ml-det { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .ml-det details { margin-top: 8px; }
+  .ml-det summary { cursor: pointer; font-size: 13px; }
+  tr.ml-sel td { background: rgba(127,127,127,.08); }
   .ml-mgrs { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 14px; }
   .ml-chk { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
   .ml-chk input { width: auto; padding: 0; }

@@ -184,6 +184,34 @@ function anotar(linea) { try { fs.mkdirSync(DIR, { recursive: true }); fs.append
 
 const trabajos = {}; // id -> estado del envío en curso o terminado (en memoria; el detalle queda en el log)
 
+// Historial de envíos armado desde el log, que sobrevive a los reinicios del servidor. Un envío sin línea de "fin"
+// que no está corriendo en este proceso quedó cortado (el servidor se detuvo o se reinició en el medio).
+let cacheLog = { tam: -1, envios: {} };
+function historial() {
+  let tam = 0; try { tam = fs.statSync(LOG).size; } catch (e) { return {}; }
+  if (tam !== cacheLog.tam) {
+    const envios = {};
+    fs.readFileSync(LOG, 'utf8').split('\n').forEach(l => {
+      if (!l.trim()) return;
+      let x; try { x = JSON.parse(l); } catch (e) { return; }
+      if (x.tipo === 'inicio' && x.id) envios[x.id] = { id: x.id, asunto: x.asunto || '', por: x.por || '', inicio: x.ts, total: x.total || 0, adjuntos: x.adjuntos || [], destinatarios: x.destinatarios || null, mail: x.mail || null, ok: {}, errores: {}, fin: null, error: null };
+      const e = x.id && envios[x.id]; if (!e) return;
+      if (x.tipo === 'ok') { e.ok[x.a] = x.ts; delete e.errores[x.a]; }
+      else if (x.tipo === 'error') { if (!e.ok[x.a]) e.errores[x.a] = x.error || ''; }
+      else if (x.tipo === 'fin') { e.fin = x.ts; if (x.error) e.error = x.error; }
+    });
+    cacheLog = { tam, envios };
+  }
+  return cacheLog.envios;
+}
+function estadoEnvio(e) {
+  const t = trabajos[e.id];
+  if (t && t.estado === 'enviando') return 'enviando';
+  if (e.error || (t && t.estado === 'error')) return 'error';
+  return e.fin ? 'terminado' : 'cortado';
+}
+const resumenEnvio = e => ({ id: e.id, asunto: e.asunto, por: e.por, inicio: e.inicio, fin: e.fin, total: e.total, enviados: Object.keys(e.ok).length, fallidos: Object.keys(e.errores).length, estado: estadoEnvio(e), conLista: !!e.destinatarios, conMail: !!e.mail, adjuntos: e.adjuntos });
+
 function registrar(app, { requireAuth, comitentes }) {
   app.use('/api/mails', express.json({ limit: '12mb' }));
   const soloAlyc = (req, res, next) => (req.sesion.rol === 'alyc' || req.sesion.rol === 'admin' ? next() : res.status(403).json({ ok: false, error: 'Solo la ALyC puede enviar mails' }));
@@ -326,7 +354,7 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     if (Number(confirmar) !== lista.length) return res.status(400).json({ ok: false, error: `Para enviar tenés que confirmar la cantidad exacta de destinatarios: son ${lista.length}.`, destinatarios: lista.length });
     const id = 'e' + Date.now();
     const t = trabajos[id] = { id, estado: 'enviando', total: lista.length, enviados: 0, fallidos: 0, asunto: limpiaLinea(asunto), por: req.sesion.email, inicio: new Date().toISOString(), errores: [], adjuntos: adj.files.map(f => f.filename) };
-    anotar({ ts: t.inicio, tipo: 'inicio', id, por: t.por, asunto: t.asunto, total: t.total, adjuntos: t.adjuntos });
+    anotar({ ts: t.inicio, tipo: 'inicio', id, por: t.por, asunto: t.asunto, total: t.total, adjuntos: t.adjuntos, destinatarios: lista.map(d => d.email), mail: { asunto: t.asunto, titulo: limpiaLinea(mail.titulo), segmento: limpiaLinea(mail.segmento), cuerpo: String(mail.cuerpo || ''), botonTexto: limpiaLinea(mail.botonTexto), botonUrl: limpiaLinea(mail.botonUrl) } });
     res.json({ ok: true, id, total: t.total });
     // Segundo plano: tandas de MAIL_LOTE con pausa; un fallo no frena al resto.
     (async () => {
@@ -340,7 +368,7 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
       }
       t.estado = 'terminado'; t.fin = new Date().toISOString();
       anotar({ ts: t.fin, tipo: 'fin', id, enviados: t.enviados, fallidos: t.fallidos });
-    })().catch(e => { t.estado = 'error'; t.error = String(e.message).slice(0, 200); });
+    })().catch(e => { t.estado = 'error'; t.error = String(e.message).slice(0, 200); anotar({ ts: new Date().toISOString(), tipo: 'fin', id, enviados: t.enviados, fallidos: t.fallidos, error: t.error }); });
   });
 
   // Lista de baja con el nombre del cliente cuando el mail es de un comitente (puede haber mails dados de baja que no son clientes).
@@ -349,8 +377,24 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     res.json({ ok: true, bajas: [...leerBajas()].sort().map(email => ({ email, nombre: nombres[email] || '' })) });
   });
 
+  // Historial de envíos (desde el log). Los que están corriendo toman el avance en vivo de la memoria.
   app.get('/api/mails/envios', requireAuth, soloAlyc, (req, res) => {
-    res.json({ ok: true, envios: Object.values(trabajos).sort((a, b) => b.inicio.localeCompare(a.inicio)).slice(0, 10) });
+    const h = historial();
+    const envios = Object.values(h).map(resumenEnvio).map(r => { const t = trabajos[r.id]; return t && t.estado === 'enviando' ? { ...r, enviados: t.enviados, fallidos: t.fallidos } : r; });
+    res.json({ ok: true, envios: envios.sort((a, b) => b.inicio.localeCompare(a.inicio)).slice(0, 50) });
+  });
+
+  // Detalle de un envío: quién lo recibió, a quién le falló y a quién no se le llegó a mandar.
+  app.get('/api/mails/envios/:id', requireAuth, soloAlyc, async (req, res) => {
+    const e = historial()[req.params.id];
+    if (!e) return res.status(404).json({ ok: false, error: 'No encuentro ese envío en el registro.' });
+    const nombres = Object.fromEntries((await destinatarios()).map(d => [d.email, d.nombre]));
+    const fila = a => ({ email: a, nombre: nombres[a] || '' });
+    const recibieron = Object.entries(e.ok).map(([a, ts]) => ({ ...fila(a), ts })).sort((x, y) => x.ts.localeCompare(y.ts));
+    const fallaron = Object.entries(e.errores).map(([a, error]) => ({ ...fila(a), error }));
+    const enCurso = estadoEnvio(e) === 'enviando';
+    const sinEnviar = e.destinatarios ? e.destinatarios.filter(a => !e.ok[a] && !e.errores[a]).map(fila) : null;
+    res.json({ ok: true, envio: { ...resumenEnvio(e), mail: e.mail }, recibieron, fallaron, sinEnviar, enCurso });
   });
 
   app.post('/api/mails/baja', requireAuth, soloAlyc, (req, res) => {
