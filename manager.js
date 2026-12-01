@@ -180,7 +180,7 @@ function tablaTenencias(f) {
   const tot = f.pos.reduce((s, p) => s + p.ars, 0) || 1;
   const fila = p => `<tr class="clic" onclick="inicioTicker('${esc(p.t)}')">
       <td><b>${esc(tickerMoneda(p))}</b><br><span class="muted" style="font-size:11px">${esc(titulo(p.n))}</span></td>
-      <td>${fmtMoney(p.c, 0)}</td><td>${p.mon === "USD" ? "USD " : "$ "}${fmtMoney(p.p, 2)}</td>
+      <td>${fmtMoney(p.c, 0)}${notaPendiente(p)}</td><td>${p.mon === "USD" ? "USD " : "$ "}${fmtMoney(p.p, 2)}</td>
       <td>${p.co > 0 ? (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.co, 2) + marcaCostoGallo(p) : `<span class="muted" title="Ingresó a la cuenta sin costo informado">sin costo</span>`}</td>
       <td><b>${valorPropio(p)}</b></td><td>${fmtPct(p.ars / tot * 100)}</td>
       <td class="${p.co ? claseRes(p.varPct) : ""}">${p.co ? (p.varPct > 0 ? "+" : "") + fmtPct(p.varPct) : "—"}</td></tr>`;

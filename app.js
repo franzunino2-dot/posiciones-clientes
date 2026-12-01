@@ -88,6 +88,13 @@ function tickerMoneda(p, mon) {
   return base + (p.cable ? "C" : "D");
 }
 
+// Marca de lo ya concertado que todavía no liquidó (ej. "+200 a liquidar el 01/12"): la cantidad que se muestra ya lo incluye.
+function notaPendiente(p) {
+  if (!p || !p.pendiente || !p.pendiente.neto) return "";
+  const n = p.pendiente.neto, f = String(p.pendiente.fl || "").split("-");
+  return `<span class="cv-sub" style="display:block;font-size:11px" title="Incluye operaciones de hoy que liquidan después: la cantidad ya las cuenta">${n > 0 ? "+" : "-"}${fmtMoney(Math.abs(n), 0)} a liquidar${f.length === 3 ? " el " + f[2] + "/" + f[1] : ""}</span>`;
+}
+
 function calcPosicion(pos) {
   // pos.factorUnidad viene de Gallo cuando el dato es en vivo (derivado del propio "importe"
   // que manda Gallo, no adivinado por ticker) — con eso alcanza para cualquier bono/ON/letra

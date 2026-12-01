@@ -232,10 +232,13 @@ function crearHistorial({ galloPost, listarComitentes }) {
   // Se guarda la lista con su fecha de liquidación para decidir al leerla (una venta que liquidó ayer ya no cuenta como pendiente).
   function unidadesPendientes(h) {
     const hoy = isoHoy(), salida = [];
-    [...h.pesos, ...h.usd].forEach(x => {
+    // Cada una lleva también el importe y la moneda (para ajustar el efectivo) y el factor de unidad del precio (bonos y letras cotizan por 100).
+    [...h.pesos.map(x => ({ x, mon: 'ARS' })), ...h.usd.map(x => ({ x, mon: 'USD' }))].forEach(({ x, mon }) => {
       if (!x.t || !x.q || !x.fl || x.fl <= hoy || OPCIONES.has(x.c) || FUTUROS.has(x.c)) return;
       const tipo = tipoDe(x.c, h.codigos[x.c]);
-      if (tipo === 'Compra' || tipo === 'Venta') salida.push({ t: x.t, q: x.q, fl: x.fl });
+      if (tipo !== 'Compra' && tipo !== 'Venta') return;
+      const r = x.p > 0 && x.i ? Math.abs(x.i) / (Math.abs(x.q) * x.p) : 0;
+      salida.push({ t: x.t, q: x.q, fl: x.fl, i: x.i || 0, mon, fu: Math.abs(r - 0.01) < 0.002 ? 0.01 : Math.abs(r - 0.001) < 0.0002 ? 0.001 : r ? 1 : null });
     });
     return salida;
   }
@@ -317,7 +320,19 @@ function crearHistorial({ galloPost, listarComitentes }) {
     // Ventas y compras sin liquidar por ticker: { GGAL: { v: -40 (ventas, negativo), c: 10 (compras) } }.
     pendientesDe: id => {
       const hoy = isoHoy(), r = {};
-      ((indice[String(id)] || {}).pendientes || []).filter(x => x.fl > hoy).forEach(x => { const e = r[x.t] || (r[x.t] = { v: 0, c: 0 }); if (x.q < 0) e.v += x.q; else e.c += x.q; });
+      ((indice[String(id)] || {}).pendientes || []).filter(x => x.fl > hoy).forEach(x => {
+        const e = r[x.t] || (r[x.t] = { v: 0, c: 0, fl: x.fl, fu: null, mon: x.mon || null });
+        if (x.q < 0) e.v += x.q; else e.c += x.q;
+        if (x.fl > e.fl) e.fl = x.fl;
+        if (x.fu) e.fu = x.fu;
+      });
+      return r;
+    },
+    // Efectivo que va a mover lo pendiente (compras restan, ventas suman), por moneda: { ARS, USD }. Los pendientes guardados antes de que se
+    // registrara el importe no lo traen y no cuentan.
+    efectivoPendienteDe: id => {
+      const hoy = isoHoy(), r = { ARS: 0, USD: 0 };
+      ((indice[String(id)] || {}).pendientes || []).filter(x => x.fl > hoy && x.mon).forEach(x => { r[x.mon] += x.i || 0; });
       return r;
     },
     ids: () => Object.keys(indice),

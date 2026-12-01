@@ -346,7 +346,7 @@ function cvInicio(cli) {
   const tenencias = pos.slice(0, 3).map(p => `
     <div class="cv-fila">
       <div><b>${esc(p.t)}</b><span class="cv-sub">${totalPos ? fmtPct(p.ars / totalPos * 100) : "-"} del portafolio</span></div>
-      <div class="cv-der"><b>${fmtMon(cli, p.ars)}</b><span class="cv-sub">${fmtMoney(p.c, 0)} ${p.factorUnidad === 0.01 ? "nominales" : "unidades"}</span></div>
+      <div class="cv-der"><b>${fmtMon(cli, p.ars)}</b><span class="cv-sub">${fmtMoney(p.c, 0)} ${p.factorUnidad === 0.01 ? "nominales" : "unidades"}</span>${notaPendiente(p)}</div>
     </div>`).join("");
 
   const filasPagos = proximos.map(p => `
@@ -418,7 +418,7 @@ function cvPortafolio(cli) {
       <td><span class="cv-pill claro">Abierto</span></td>
       <td class="n">${p.mon === "USD" ? "USD " : "$ "}${fmtMoney(p.p, 2)}</td>
       <td>${esc(p.clase)}</td>
-      <td class="n">${fmtMoney(p.c, 0)}</td>
+      <td class="n">${fmtMoney(p.c, 0)}${notaPendiente(p)}</td>
       <td class="n">${p.sinCosto ? "—" : (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.co, 2) + (p.costoDeCompras ? "" : ` <span class="cv-sub" style="display:inline" title="Costo informado por Gallo: no hay compras en el historial que coincidan con esta tenencia.">*</span>`)}</td>
       <td class="n">${p.sinCosto ? "—" : mnPos(p, p.costoN)}</td>
       <td class="n"><b>${mnPos(p, p.valorN)}</b></td>

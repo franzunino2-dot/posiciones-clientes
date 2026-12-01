@@ -288,23 +288,42 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
     const c = costosCuenta[a.ticker], usd = /usd/i.test(a.tipoActivo || '');
     const m = c && (usd ? c.USD : c.ARS);
     if (m && Math.abs(m.q - a.cantidad) <= Math.max(1, Math.abs(a.cantidad) * 0.005)) { co = m.u / factorUnidad; costoDeCompras = true; }
-    return { t: a.ticker, n: a.especie, c: a.cantidad, p: a.precio, co, pa: a.precio, factorUnidad, ...(costoDeCompras ? { costoDeCompras: true, costoMoneda: /usd/i.test(a.tipoActivo || '') ? 'USD' : 'ARS' } : {}) };
+    return { t: a.ticker, n: a.especie, c: a.cantidad, p: a.precio, co, pa: a.precio, factorUnidad, ...(a.pendiente ? { pendiente: a.pendiente } : {}), ...(costoDeCompras ? { costoDeCompras: true, costoMoneda: /usd/i.test(a.tipoActivo || '') ? 'USD' : 'ARS' } : {}) };
   };
   // Posiciones cerradas: Gallo sigue listando tickers con cantidad cero o con restos ínfimos de redondeo (ej. 0,0000004 unidades) o
   // de cuotapartes (valor menor a $ 1). No son tenencias abiertas: se sacan de todas las pantallas. Una posición con cantidad
   // pero sin precio (precio 0) NO se considera cerrada, porque sigue estando.
   const cerrada = a => Math.abs(num(a.cantidad)) < 1e-3 || (num(a.precio) > 0 && Math.abs(num(a.importe)) < 1);
-  // Ventas ya concertadas que todavía no liquidaron (ej. una venta de hoy con liquidación mañana): Gallo sigue informando esas
-  // unidades en la tenencia y a la vez el resultado ya figura como realizado. Se descuentan para no mostrarlas abiertas ni contarlas
-  // dos veces. Si lo pendiente fuera más que lo que Gallo informa, se deja como está (no hay forma de saber qué ya descontó).
+  // La posición que se muestra es la de HOY: lo liquidado que informa Gallo más todo lo ya concertado aunque liquide después (una compra o
+  // una venta a 24 horas de hoy cuenta hoy). Gallo informa solo lo liquidado: una venta de hoy sigue figurando en su tenencia y una compra de
+  // hoy todavía no. Se restan las ventas pendientes y se suman las compras pendientes, y la posición lleva la marca de cuánto es neto y cuándo
+  // liquida. Si lo pendiente no cuadra con lo que Gallo informa (la venta supera la tenencia), se deja como está.
   const pendientes = historial.pendientesDe(cod);
-  const sinVendido = a => {
-    const v = (pendientes[a.ticker] || {}).v || 0, q = num(a.cantidad);
-    if (!(v < 0) || !(q > 0) || q + v < -1e-6) return a;
-    const rest = Math.max(0, q + v);
-    return { ...a, cantidad: rest, importe: num(a.importe) * rest / q };
+  const factorPorTipo = a => (/t[ií]tulos p[uú]blicos|obligaciones|letras|bonos/i.test(a.tipoActivo || '') ? 0.01 : 1);
+  const conPendiente = a => {
+    const e = pendientes[a.ticker];
+    if (!e) return a;
+    const neto = (e.v || 0) + (e.c || 0), q = num(a.cantidad);
+    if (!neto || q + neto < -1e-6) return a;
+    // Gallo no siempre trata igual lo pendiente: a veces ya lo tiene en la tenencia (se vio con MU de la 1234: tenencia 200 = 300 comprados menos
+    // 100 vendidos, y restar la venta de nuevo la dejaba en 100). Se compara con lo que da el historial de operaciones (compras menos ventas, todas):
+    // si coincide con lo que informa Gallo, Gallo ya lo incluye y no se toca; si coincide con Gallo más lo pendiente, falta aplicarlo.
+    const pool = costosCuenta[a.ticker], libro = pool ? (pool.ARS ? pool.ARS.q : 0) + (pool.USD ? pool.USD.q : 0) : null;
+    if (libro !== null) {
+      const tol = Math.max(1, 0.002 * Math.max(Math.abs(q), Math.abs(libro)));
+      if (Math.abs(libro - q) <= tol && Math.abs(libro - (q + neto)) > tol) return a;
+    }
+    const rest = Math.max(0, q + neto);
+    const importe = q > 0 ? num(a.importe) * rest / q : rest * num(a.precio) * (e.fu || factorPorTipo(a));
+    return { ...a, cantidad: rest, importe, pendiente: { neto, fl: e.fl } };
   };
-  const activos = (p.activos || []).map(sinVendido).filter(a => !cerrada(a));
+  // Especies que Gallo todavía no lista porque la compra no liquidó: se arman con el último precio de mercado. Sin precio no se muestran.
+  const enGallo = new Set((p.activos || []).map(a => a.ticker));
+  const nuevas = Object.entries(pendientes).filter(([t, e]) => t && !enGallo.has(t) && (e.v || 0) + (e.c || 0) > 0 && e.fu && PRECIOS_VIVOS.px[t]).map(([t, e]) => {
+    const neto = e.v + e.c, px = PRECIOS_VIVOS.px[t];
+    return { tipoActivo: e.mon === 'USD' ? 'Subtotal Titulos Publicos USD MEP' : 'Subtotal Acciones', ticker: t, especie: t, cantidad: neto, precio: px, importe: neto * px * e.fu, costo: 0, variacionPct: 0, resultado: 0, codigoEspecie: '', pendiente: { neto, fl: e.fl } };
+  });
+  const activos = [...(p.activos || []).map(conPendiente), ...nuevas].filter(a => !cerrada(a));
   const detallePesos = activos.filter(a => !/usd/i.test(a.tipoActivo || '') && a.ticker).map(conFactor);
   // Las especies que cotizan en dólares vienen de Gallo con precio/costo/importe en PESOS (ej. GD30 a
   // 87.400 = USD 57 x 1.532). Se pasan a USD con el mismo tipo de cambio que usa la app para
@@ -340,6 +359,8 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
   const valorCableARS = activos.filter(a => esUsd(a) && esCable(a)).reduce((acc, a) => acc + num(a.importe), 0);
   const valorMepARS = valorDolaresARS - valorCableARS;
   const mgr = mgrMap[String(cli?.Manager ?? '')];
+  const ef = historial.efectivoPendienteDe(cod); // compras restan y ventas suman, por moneda
+  const efUsdARS = ef.USD * (tcMep || tc || 0);
 
   return {
     id: cod,
@@ -353,15 +374,15 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
       // Suma de la tenencia real (activos en pesos), no "Tenencia Disponible" del resumen —
       // esa fila excluye lo que está en garantía y subestimaría el total.
       valor: detallePesos.reduce((a, x) => a + x.c * x.factorUnidad * x.p, 0),
-      cuentaCorriente: ctaCteArs ? num(ctaCteArs.Importe) : 0,
+      cuentaCorriente: (ctaCteArs ? num(ctaCteArs.Importe) : 0) + ef.ARS,
     },
     dolares: {
       valorUSD: (tcMep > 0 ? valorMepARS / tcMep : 0) + (tcCable > 0 ? valorCableARS / tcCable : 0),
       valorARS: valorDolaresARS,
-      cuentaCorrienteUSD: ctaCteUsd ? num(ctaCteUsd.Cantidad || ctaCteUsd.Importe) : 0,
-      cuentaCorrienteARS: ctaCteUsd ? num(ctaCteUsd.Importe) : 0,
+      cuentaCorrienteUSD: (ctaCteUsd ? num(ctaCteUsd.Cantidad || ctaCteUsd.Importe) : 0) + ef.USD,
+      cuentaCorrienteARS: (ctaCteUsd ? num(ctaCteUsd.Importe) : 0) + efUsdARS,
       // Desglose por cuenta: efectivo y títulos en USD MEP y en USD cable (cada uno en dólares de su cuenta).
-      mep: { efectivoUSD: ctaMep ? num(ctaMep.Cantidad || 0) : 0, efectivoARS: ctaMep ? num(ctaMep.Importe) : 0, valorUSD: tcMep > 0 ? valorMepARS / tcMep : 0, valorARS: valorMepARS, tc: tcMep },
+      mep: { efectivoUSD: (ctaMep ? num(ctaMep.Cantidad || 0) : 0) + ef.USD, efectivoARS: (ctaMep ? num(ctaMep.Importe) : 0) + efUsdARS, valorUSD: tcMep > 0 ? valorMepARS / tcMep : 0, valorARS: valorMepARS, tc: tcMep },
       cable: { efectivoUSD: ctaCable ? num(ctaCable.Cantidad || 0) : 0, efectivoARS: ctaCable ? num(ctaCable.Importe) : 0, valorUSD: tcCable > 0 ? valorCableARS / tcCable : 0, valorARS: valorCableARS, tc: tcCable },
     },
     detallePesos,
