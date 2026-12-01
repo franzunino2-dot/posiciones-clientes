@@ -2,7 +2,7 @@
 // con descarga en Excel y PDF (con el logo de Equanima, igual que el flujo de fondos de renta fija).
 // El cronograma por 100 VN sale de /api/pagos (cliente.js: cargarPagosCliente, pagosCliente).
 
-const CAL = { cliente: "", tipo: "Todos", horizonte: "12", q: "", mon: "USD", mostrar: 150 };
+const CAL = { cliente: "", productor: "", vista: "venc", abierto: "", tipo: "Todos", horizonte: "12", q: "", mon: "USD", mostrar: 150 };
 const CAL_HORIZONTES = [["3", "3 meses"], ["6", "6 meses"], ["12", "12 meses"], ["0", "Todo"]];
 
 function calEsON(t) {
@@ -14,7 +14,7 @@ function calEsON(t) {
 
 // Una fila por pago (cupón y amortización juntos) y comitente, en la moneda original del bono.
 function calFilas(clientes) {
-  const lista = CAL.cliente ? clientes.filter(c => c.id === CAL.cliente) : clientes;
+  const lista = (CAL.cliente ? clientes.filter(c => c.id === CAL.cliente) : clientes).filter(c => !CAL.productor || String(c.managerId || "") === CAL.productor);
   const hoy = todayStr();
   let hasta = null;
   if (+CAL.horizonte) { const d = new Date(hoy + "T12:00:00"); d.setMonth(d.getMonth() + +CAL.horizonte); hasta = d.toISOString().slice(0, 10); }
@@ -46,7 +46,7 @@ function renderCalendario(clientes) {
   if (PAGOS_ESTADO === "cargando") setTimeout(() => { if (vistaActual === "calendario" && PAGOS_ESTADO !== "cargando") renderCalendario(getClientes()); else if (vistaActual === "calendario" && PAGOS_ESTADO === "cargando") renderCalendario(getClientes()); }, 800);
   const cab = `
     <div class="mk-cab">
-      <div><span class="mk-sup">INICIO</span><h1>Calendario de pagos</h1><span class="mk-sub">Cupones y amortizaciones de las ONs y bonos que tienen tus clientes</span></div>
+      <div><span class="mk-sup">${sesion && sesion.rol === "alyc" ? "PANEL ALYC" : "INICIO"}</span><h1>Calendario de pagos</h1><span class="mk-sub">Cupones y amortizaciones de las ONs y bonos que tienen ${sesion && sesion.rol === "alyc" ? "todos los comitentes de Equanima" : "tus clientes"}, y quiénes cobran</span></div>
       <div class="mk-pills" style="margin:0"><button onclick="calExportarPDF()">⬇ PDF</button><button onclick="calExportarExcel()">⬇ Excel</button></div>
     </div>`;
   if (PAGOS_ESTADO === "pendiente" || PAGOS_ESTADO === "cargando") { el.innerHTML = cab + `<p class="mk-vacio">Cargando el cronograma de pagos…</p>`; return; }
@@ -81,23 +81,42 @@ function renderCalendario(clientes) {
       <span class="cal-m">${MESES[+m - 1].slice(0, 3)}${+m === 1 || k === meses[0] ? " " + y.slice(2) : ""}</span></div>`;
   }).join("")}</div><div class="cal-ley"><span><i style="background:var(--accent)"></i>Interés</span><span><i style="background:var(--green)"></i>Amortización</span></div>` : `<p class="mk-vacio">No hay pagos en este período.</p>`;
 
-  // Detalle agrupado por mes.
-  let cuerpo = "", mesAct = "";
-  filas.slice(0, CAL.mostrar).forEach(f => {
-    const k = f.fecha.slice(0, 7);
-    if (k !== mesAct) { mesAct = k; cuerpo += `<tr class="cal-mes"><td colspan="9">${MESES[+k.slice(5) - 1].toUpperCase()} ${k.slice(0, 4)}</td></tr>`; }
-    cuerpo += `<tr class="${f.fecha === hoy ? "hoy" : ""}"><td class="nw">${fmtFecha(f.fecha)}</td><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td>
-      <td><b>${esc(f.t)}</b>${f.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(f.nombre)}</td><td>${fmtMoney(f.vn, 0)}</td>
-      <td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b></td><td>${f.mon}</td></tr>`;
-  });
+  // Detalle agrupado por mes. Dos vistas: "venc" = una fila por vencimiento (fecha e instrumento) con cuántos comitentes cobran y el total, que
+  // se abre para ver quiénes son; "pago" = una fila por comitente y pago.
+  let cuerpo = "", mesAct = "", filasTabla = filas.length;
+  const mesFila = f => { const k = f.fecha.slice(0, 7); if (k === mesAct) return ""; mesAct = k; return `<tr class="cal-mes"><td colspan="9">${MESES[+k.slice(5) - 1].toUpperCase()} ${k.slice(0, 4)}</td></tr>`; };
+  if (CAL.vista === "venc") {
+    const grupos = [], idx = {};
+    filas.forEach(f => { const k = f.fecha + "|" + f.t + "|" + f.mon; let g = idx[k]; if (!g) { g = idx[k] = { k, fecha: f.fecha, t: f.t, nombre: f.nombre, on: f.on, mon: f.mon, vn: 0, interes: 0, amort: 0, total: 0, cli: [] }; grupos.push(g); } g.vn += f.vn; g.interes += f.interes; g.amort += f.amort; g.total += f.total; g.cli.push(f); });
+    filasTabla = grupos.length;
+    grupos.slice(0, CAL.mostrar).forEach(g => {
+      const ab = CAL.abierto === g.k;
+      cuerpo += mesFila(g) + `<tr class="clic ${g.fecha === hoy ? "hoy" : ""}" onclick="calAbrir('${esc(g.k)}')" title="Ver quiénes cobran"><td class="nw">${fmtFecha(g.fecha)}</td><td>${ab ? "▾" : "▸"} <b>${g.cli.length}</b> ${g.cli.length === 1 ? "comitente" : "comitentes"}</td>
+        <td><b>${esc(g.t)}</b>${g.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(g.nombre)}</td><td>${fmtMoney(g.vn, 0)}</td>
+        <td>${g.interes ? calNum(g.interes) : "—"}</td><td>${g.amort ? calNum(g.amort) : "—"}</td><td><b>${calNum(g.total)}</b></td><td>${g.mon}</td></tr>`;
+      if (ab) cuerpo += `<tr><td colspan="9" style="background:var(--bg-card2);padding:8px 16px"><div class="table-wrap"><table><thead><tr><th>Comitente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>Cobra</th></tr></thead><tbody>${g.cli.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td><td>${fmtMoney(f.vn, 0)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b> ${g.mon}</td></tr>`).join("")}</tbody></table></div></td></tr>`;
+    });
+  } else {
+    filas.slice(0, CAL.mostrar).forEach(f => {
+      cuerpo += mesFila(f) + `<tr class="${f.fecha === hoy ? "hoy" : ""}"><td class="nw">${fmtFecha(f.fecha)}</td><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td>
+        <td><b>${esc(f.t)}</b>${f.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(f.nombre)}</td><td>${fmtMoney(f.vn, 0)}</td>
+        <td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b></td><td>${f.mon}</td></tr>`;
+    });
+  }
   const pie = mons.map(m => `<tr><td colspan="5"><b>Total ${m}</b></td><td><b>${calNum(tot[m].interes)}</b></td><td><b>${calNum(tot[m].amort)}</b></td><td><b>${calNum(tot[m].total)}</b></td><td>${m}</td></tr>`).join("");
   const opts = clientes.filter(c => conPosicion.includes(c)).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
     .map(c => `<option value="${esc(c.id)}" ${CAL.cliente === c.id ? "selected" : ""}>${esc(c.id)} ${esc(titulo(c.nombre || ""))}</option>`).join("");
+  const porProd = {};
+  conPosicion.forEach(c => { const k = String(c.managerId || ""); if (!porProd[k]) porProd[k] = { cod: k, nombre: c.productor || "Sin asignar" }; });
+  const productoresCal = Object.values(porProd).sort((a, b) => a.nombre.localeCompare(b.nombre));
   const foco = document.activeElement && document.activeElement.id === "calQ";
 
   el.innerHTML = cab + `
     <div class="mk-pills">
-      <select onchange="calSet('cliente', this.value)"><option value="">Todos mis clientes</option>${opts}</select>
+      ${productoresCal.length > 1 ? `<select onchange="calSet('productor', this.value)"><option value="">Todos los productores</option>${productoresCal.map(p => `<option value="${esc(p.cod)}" ${CAL.productor === p.cod ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select>` : ""}
+      <select onchange="calSet('cliente', this.value)"><option value="">${sesion && sesion.rol === "alyc" ? "Todos los comitentes" : "Todos mis clientes"}</option>${opts}</select>
+      <button class="${CAL.vista === "venc" ? "on" : ""}" onclick="calSet('vista','venc')" title="Una fila por vencimiento, con cuántos cobran">Por vencimiento</button>
+      <button class="${CAL.vista === "pago" ? "on" : ""}" onclick="calSet('vista','pago')" title="Una fila por comitente y pago">Por comitente</button>
       <button class="${CAL.tipo === "Todos" ? "on" : ""}" onclick="calSet('tipo','Todos')">ONs y bonos</button>
       <button class="${CAL.tipo === "ON" ? "on" : ""}" onclick="calSet('tipo','ON')">Solo ONs</button>
       <span class="muted" style="margin-left:8px">Hasta</span>
@@ -110,10 +129,10 @@ function renderCalendario(clientes) {
       ${barras}</section>
     <section class="mk-card"><h3>DETALLE DE PAGOS</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>Fecha</th><th>Comitente</th><th>Ticker</th><th>Instrumento</th><th>VN</th><th>Interés</th><th>Amortización</th><th>Total</th><th>Mon.</th></tr></thead>
+        <thead><tr><th>Fecha</th><th>${CAL.vista === "venc" ? "Cobran" : "Comitente"}</th><th>Ticker</th><th>Instrumento</th><th>VN</th><th>Interés</th><th>Amortización</th><th>Total</th><th>Mon.</th></tr></thead>
         <tbody>${cuerpo}</tbody><tfoot>${pie}</tfoot>
       </table></div>
-      ${filas.length > CAL.mostrar ? `<p class="mk-nota">Se muestran los primeros ${CAL.mostrar} pagos de ${filas.length}. <a href="#" onclick="calMas();return false">Mostrar más</a> · las descargas llevan todos.</p>` : ""}
+      ${filasTabla > CAL.mostrar ? `<p class="mk-nota">Se muestran los primeros ${CAL.mostrar} ${CAL.vista === "venc" ? "vencimientos" : "pagos"} de ${filasTabla}. <a href="#" onclick="calMas();return false">Mostrar más</a> · las descargas llevan todos.</p>` : ""}
       <p class="mk-nota">Montos teóricos del cronograma de cada emisión sobre el VN que tiene cada cliente, en la moneda de cada instrumento. Fuente: bonistas.com y cronogramas de ONs.</p>
     </section>`
     : `<p class="mk-vacio">${clientes.length ? "No hay pagos futuros con estos filtros." : "Todavía no hay clientes cargados."}</p>`}`;
@@ -122,6 +141,7 @@ function renderCalendario(clientes) {
 
 function calSet(k, v) { CAL[k] = v; CAL.mostrar = 150; renderCalendario(getClientes()); }
 function calMas() { CAL.mostrar += 300; renderCalendario(getClientes()); }
+function calAbrir(k) { CAL.abierto = CAL.abierto === k ? "" : k; renderCalendario(getClientes()); }
 let calTimer = null;
 function calBuscar(v) { CAL.q = v; CAL.mostrar = 150; clearTimeout(calTimer); calTimer = setTimeout(() => renderCalendario(getClientes()), 250); }
 
