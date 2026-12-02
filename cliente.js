@@ -176,6 +176,30 @@ function fechaLarga(f) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+// ---------- Fecha de corte de los pagos ----------
+// El cupón o la amortización lo cobra quien tiene el papel liquidado al cierre de la fecha de corte, que por convención de este mercado es el
+// día hábil anterior a la fecha de pago (se verificó con los precios: GD35D y AL30D empiezan a cotizar sin el cupón el 08/01 para el pago
+// del 09/01; YM34D el 16/07 para el 17/07). Con liquidación a 24 horas, para llegar liquidado al corte hay que comprar el hábil anterior al
+// corte; en contado inmediato, el mismo día del corte. Cada emisión puede fijar otra fecha de registro en su aviso de pago: esto es la regla
+// general, no el dato de cada prospecto.
+// Feriados nacionales y días puente (los que cierran el mercado), cargados a mano. Hay que sumar los de 2028 y los puentes que se decreten.
+const FERIADOS_AR = new Set([
+  "2026-01-01", "2026-02-16", "2026-02-17", "2026-03-23", "2026-03-24", "2026-04-02", "2026-04-03", "2026-05-01", "2026-05-25", "2026-06-15",
+  "2026-07-09", "2026-07-10", "2026-08-17", "2026-10-12", "2026-11-23", "2026-12-07", "2026-12-08", "2026-12-25",
+  "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-24", "2027-03-26", "2027-04-02", "2027-05-25", "2027-06-21", "2027-07-09", "2027-08-16",
+  "2027-10-11", "2027-12-08",
+]);
+function esHabilAR(iso) { const w = new Date(iso + "T12:00:00Z").getUTCDay(); return w !== 0 && w !== 6 && !FERIADOS_AR.has(iso); }
+function habilAnteriorAR(iso, n = 1) {
+  let d = new Date(iso + "T12:00:00Z");
+  while (n > 0) { d = new Date(d.getTime() - 864e5); if (esHabilAR(d.toISOString().slice(0, 10))) n--; }
+  return d.toISOString().slice(0, 10);
+}
+const fechaCorte = pago => habilAnteriorAR(pago, 1);
+const ultimaCompra24 = pago => habilAnteriorAR(fechaCorte(pago), 1);
+// "miércoles 09/12/2026"
+function fechaCortaDia(iso) { return `${DIAS_LARGOS[new Date(iso + "T12:00:00Z").getUTCDay()]} ${fmtFecha(iso)}`; }
+
 async function cargarActividadCliente() {
   if (ACT_ESTADO !== "pendiente") return;
   ACT_ESTADO = "cargando";
@@ -639,6 +663,7 @@ function cvModalDia(cli, eventos) {
         <div class="cv-mod-ev">
           <div class="cv-mod-h"><span><i class="cv-pt ${e.tipo === "Cupón" ? "cup" : "am"}"></i>${e.tipo}</span><b>${fmtMon(cli, e.ars)}</b></div>
           <div class="cv-mod-d"><span>Cantidad (VN)</span><span>${fmtMoney(e.vn, 0)}</span></div>
+          <div class="cv-mod-d" title="Cobra quien tiene el papel liquidado al cierre de la fecha de corte (hábil anterior al pago). Comprando a 24 horas hay que hacerlo hasta el ${fechaCortaDia(ultimaCompra24(e.fecha))}."><span>Fecha de corte</span><span>${fechaCortaDia(fechaCorte(e.fecha))}</span></div>
           ${e.mon === "USD" ? `<div class="cv-mod-d"><span>Monto original</span><span>USD ${fmtMoney(e.orig, 2)}</span></div>` : ""}
         </div>`).join("")}
     </div>`).join("");

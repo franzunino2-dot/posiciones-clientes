@@ -91,14 +91,14 @@ function renderCalendario(clientes) {
     filasTabla = grupos.length;
     grupos.slice(0, CAL.mostrar).forEach(g => {
       const ab = CAL.abierto === g.k;
-      cuerpo += mesFila(g) + `<tr class="clic ${g.fecha === hoy ? "hoy" : ""}" onclick="calAbrir('${esc(g.k)}')" title="Ver quiénes cobran"><td class="nw">${fmtFecha(g.fecha)}</td><td>${ab ? "▾" : "▸"} <b>${g.cli.length}</b> ${g.cli.length === 1 ? "comitente" : "comitentes"}</td>
+      cuerpo += mesFila(g) + `<tr class="clic ${g.fecha === hoy ? "hoy" : ""}" onclick="calAbrir('${esc(g.k)}')" title="Ver quiénes cobran"><td class="nw">${fmtFecha(g.fecha)}<small class="muted" style="display:block" title="Cobra quien tiene el papel liquidado al cierre de este día (hábil anterior al pago)">corte ${fmtFecha(fechaCorte(g.fecha))}</small></td><td>${ab ? "▾" : "▸"} <b>${g.cli.length}</b> ${g.cli.length === 1 ? "comitente" : "comitentes"}</td>
         <td><b>${esc(g.t)}</b>${g.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(g.nombre)}</td><td>${fmtMoney(g.vn, 0)}</td>
         <td>${g.interes ? calNum(g.interes) : "—"}</td><td>${g.amort ? calNum(g.amort) : "—"}</td><td><b>${calNum(g.total)}</b></td><td>${g.mon}</td></tr>`;
       if (ab) cuerpo += `<tr><td colspan="9" style="background:var(--bg-card2);padding:8px 16px"><div class="table-wrap"><table><thead><tr><th>Comitente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>Cobra</th></tr></thead><tbody>${g.cli.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td><td>${fmtMoney(f.vn, 0)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b> ${g.mon}</td></tr>`).join("")}</tbody></table></div></td></tr>`;
     });
   } else {
     filas.slice(0, CAL.mostrar).forEach(f => {
-      cuerpo += mesFila(f) + `<tr class="${f.fecha === hoy ? "hoy" : ""}"><td class="nw">${fmtFecha(f.fecha)}</td><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td>
+      cuerpo += mesFila(f) + `<tr class="${f.fecha === hoy ? "hoy" : ""}"><td class="nw">${fmtFecha(f.fecha)}<small class="muted" style="display:block" title="Cobra quien tiene el papel liquidado al cierre de este día (hábil anterior al pago)">corte ${fmtFecha(fechaCorte(f.fecha))}</small></td><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td>
         <td><b>${esc(f.t)}</b>${f.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(f.nombre)}</td><td>${fmtMoney(f.vn, 0)}</td>
         <td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b></td><td>${f.mon}</td></tr>`;
     });
@@ -188,14 +188,14 @@ function calExportarExcel() {
   const n2 = v => +v.toFixed(2);
 
   const s1 = [["Calendario de Pagos — Cartera de ONs y Bonos"], [`${calDescripcion()}  ·  al ${fstr}  ·  Montos estimados sobre VN`], [],
-    ["Fecha de pago", "Comitente", "Nombre", "Ticker", "Instrumento", "VN tenencia", "Interés", "Amort.", "Total", "Moneda"]];
-  filas.forEach(f => s1.push([fmtFecha(f.fecha), f.cid, f.cnombre, f.t, f.nombre, f.vn, n2(f.interes), n2(f.amort), n2(f.total), f.mon]));
+    ["Fecha de pago", "Fecha de corte", "Comitente", "Nombre", "Ticker", "Instrumento", "VN tenencia", "Interés", "Amort.", "Total", "Moneda"]];
+  filas.forEach(f => s1.push([fmtFecha(f.fecha), fmtFecha(fechaCorte(f.fecha)), f.cid, f.cnombre, f.t, f.nombre, f.vn, n2(f.interes), n2(f.amort), n2(f.total), f.mon]));
   s1.push([]);
-  mons.forEach(m => s1.push(["", "", "", "", `Total ${m}`, "", n2(tot[m].interes), n2(tot[m].amort), n2(tot[m].total), m]));
+  mons.forEach(m => s1.push(["", "", "", "", "", `Total ${m}`, "", n2(tot[m].interes), n2(tot[m].amort), n2(tot[m].total), m]));
   const ws1 = XLSX.utils.aoa_to_sheet(s1);
-  ws1["!cols"] = [{ wch: 13 }, { wch: 10 }, { wch: 28 }, { wch: 9 }, { wch: 34 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 9 }];
-  ws1["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 9 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } }];
-  calEstiloHoja(ws1, { titleRow: 0, subRow: 1, headRow: 3, totalRow: s1.length - mons.length, numCols: [5, 6, 7, 8], cols: ["c", "c", "l", "c", "l", "r", "r", "r", "r", "c"] });
+  ws1["!cols"] = [{ wch: 13 }, { wch: 14 }, { wch: 10 }, { wch: 28 }, { wch: 9 }, { wch: 34 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 9 }];
+  ws1["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 10 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 10 } }];
+  calEstiloHoja(ws1, { titleRow: 0, subRow: 1, headRow: 3, totalRow: s1.length - mons.length, numCols: [6, 7, 8, 9], cols: ["c", "c", "c", "l", "c", "l", "r", "r", "r", "r", "c"] });
   XLSX.utils.book_append_sheet(wb, ws1, "Calendario de pagos");
 
   // Hoja 2: resumen por instrumento y moneda.
@@ -238,10 +238,10 @@ function calExportarPDF() {
   doc.text("Calendario de Pagos", 40, 80);
   doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(100, 116, 139);
   doc.text(`Fecha: ${new Date().toLocaleDateString("es-AR")}   ·   ${calDescripcion()}`, 40, 96);
-  const body = filas.map(f => [fmtFecha(f.fecha), `${f.cid} ${f.cnombre}`, f.t, f.nombre, fmtMoney(f.vn, 0), f.interes ? calNum(f.interes) : "—", f.amort ? calNum(f.amort) : "—", calNum(f.total), f.mon]);
+  const body = filas.map(f => [`${fmtFecha(f.fecha)}\ncorte ${fmtFecha(fechaCorte(f.fecha))}`, `${f.cid} ${f.cnombre}`, f.t, f.nombre, fmtMoney(f.vn, 0), f.interes ? calNum(f.interes) : "—", f.amort ? calNum(f.amort) : "—", calNum(f.total), f.mon]);
   doc.autoTable({
     startY: 110,
-    head: [["Fecha de pago", "Comitente", "Ticker", "Instrumento", "VN", "Interés", "Amortización", "Total", "Mon."]],
+    head: [["Fecha de pago y corte", "Comitente", "Ticker", "Instrumento", "VN", "Interés", "Amortización", "Total", "Mon."]],
     body,
     foot: mons.map(m => [`Total ${m}`, "", "", "", "", calNum(tot[m].interes), calNum(tot[m].amort), calNum(tot[m].total), m]),
     styles: { fontSize: 8, cellPadding: 3, lineColor: [226, 232, 240], lineWidth: 0.4 },
