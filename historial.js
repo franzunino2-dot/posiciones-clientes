@@ -261,6 +261,25 @@ function crearHistorial({ galloPost, listarComitentes }) {
     indice[String(id)] = { ...indice[String(id)], ganancias: g.ganancias, costos: g.costos, operaciones: g.operaciones, pendientes: unidadesPendientes(h2) };
     sucio++;
   }
+  // Las operaciones del día de UNA cuenta, al momento: se pide a Gallo y se rearma el índice de esa cuenta. Es lo que usa la cuenta que alguien
+  // tiene abierta (cada pulso de 20 segundos), para que una compra o venta recién hecha se vea enseguida.
+  async function refrescarCuentaHoy(id) {
+    if (!indice[String(id)]) return 0;
+    const n = await actualizarHoy(id);
+    reindexar(id);
+    return n;
+  }
+  // Las cuentas que ya operaron hoy son las que más probablemente sigan operando: se vuelven a mirar seguido (cada minuto en horario de
+  // mercado) sin esperar la pasada completa de todas las cuentas.
+  let corriendoActivas = false;
+  async function refrescarActivasHoy() {
+    if (corriendoActivas || corriendoHoy) return;
+    corriendoActivas = true;
+    try {
+      const activas = Object.keys(hoyOps).filter(id => indice[id] && (hoyOps[id].grupos.length || (indice[id].pendientes || []).length));
+      for (const id of activas) { try { await actualizarHoy(id); reindexar(id); } catch (e) { /* queda como estaba */ } await dormir(120); }
+    } finally { corriendoActivas = false; }
+  }
   // Pasada liviana sobre todas las cuentas: trae solo las operaciones del día (OperacionesDia) y rearma lo que cambió, así una venta
   // de hoy deja de figurar como tenencia abierta aunque nadie haya abierto esa cuenta.
   let corriendoHoy = false;
@@ -331,8 +350,8 @@ function crearHistorial({ galloPost, listarComitentes }) {
     // Efectivo que va a mover lo pendiente (compras restan, ventas suman), por moneda: { ARS, USD }. Los pendientes guardados antes de que se
     // registrara el importe no lo traen y no cuentan.
     efectivoPendienteDe: id => {
-      const hoy = isoHoy(), r = { ARS: 0, USD: 0 };
-      ((indice[String(id)] || {}).pendientes || []).filter(x => x.fl > hoy && x.mon).forEach(x => { r[x.mon] += x.i || 0; });
+      const hoy = isoHoy(), r = { ARS: 0, USD: 0, filas: [] };
+      ((indice[String(id)] || {}).pendientes || []).filter(x => x.fl > hoy && x.mon).forEach(x => { r[x.mon] += x.i || 0; r.filas.push({ t: x.t, mon: x.mon, i: x.i || 0 }); });
       return r;
     },
     ids: () => Object.keys(indice),
@@ -340,6 +359,8 @@ function crearHistorial({ galloPost, listarComitentes }) {
     movimientosDe: id => { try { return aMovimientos(conHoy(id, JSON.parse(fs.readFileSync(archivo(id), 'utf8')))); } catch (e) { return null; } },
     actualizarHoy,
     refrescarHoy,
+    refrescarCuentaHoy,
+    refrescarActivasHoy,
     crudoDe: id => { try { return JSON.parse(fs.readFileSync(archivo(id), 'utf8')); } catch (e) { return null; } },
     // Arranque: espera un poco a que el servidor esté listo, baja lo que falta y revisa cada 3 horas.
     iniciar() {
@@ -355,10 +376,13 @@ function crearHistorial({ galloPost, listarComitentes }) {
       const ciclo =() => refrescarTodas(false).catch(e => { estado.ultimoError = String(e.message || e).slice(0, 160); });
       setTimeout(ciclo, 20000);
       setInterval(ciclo, 3 * 3600 * 1000);
-      // Operaciones del día de todas las cuentas: al arrancar y cada 30 minutos en horario de mercado (lunes a viernes, 9 a 20 h).
+      // Operaciones del día de todas las cuentas: al arrancar y cada 10 minutos en horario de mercado (lunes a viernes, 9 a 20 h); las cuentas
+      // que ya operaron hoy, cada minuto. La cuenta que alguien tiene abierta se renueva aparte, en cada pulso de 20 segundos.
       const hoy = () => refrescarHoy().catch(e => { estado.ultimoError = String(e.message || e).slice(0, 160); });
+      const enMercado = () => { const d = new Date(), h = d.getHours(); return d.getDay() > 0 && d.getDay() < 6 && h >= 9 && h < 20; };
       setTimeout(hoy, 45000);
-      setInterval(() => { const d = new Date(), h = d.getHours(); if (d.getDay() > 0 && d.getDay() < 6 && h >= 9 && h < 20) hoy(); }, 30 * 60 * 1000);
+      setInterval(() => { if (enMercado()) hoy(); }, 10 * 60 * 1000);
+      setInterval(() => { if (enMercado()) refrescarActivasHoy().catch(() => {}); }, 60 * 1000);
     },
   };
 }

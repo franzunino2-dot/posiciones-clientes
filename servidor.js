@@ -360,7 +360,12 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
   const valorMepARS = valorDolaresARS - valorCableARS;
   const mgr = mgrMap[String(cli?.Manager ?? '')];
   const ef = historial.efectivoPendienteDe(cod); // compras restan y ventas suman, por moneda
-  const efUsdARS = ef.USD * (tcMep || tc || 0);
+  // El efectivo en dólares de lo pendiente va a la cuenta de la especie: una venta de un papel cable (BPOC7...) acredita dólares cable, no MEP.
+  const tipoActivoDe = t => ((p.activos || []).find(a => a.ticker === t) || {}).tipoActivo || '';
+  let efMep = 0, efCable = 0;
+  ef.filas.filter(x => x.mon === 'USD').forEach(x => { if (esCable({ ticker: x.t, tipoActivo: tipoActivoDe(x.t) })) efCable += x.i; else efMep += x.i; });
+  const efPrincipal = ctaMep || !ctaCable ? efMep : efCable; // la cuenta que se muestra como "dólares" (MEP si existe)
+  const efMepARS = efMep * (tcMep || tc || 0), efCableARS = efCable * (tcCable || tc || 0), efPrincipalARS = ctaMep || !ctaCable ? efMepARS : efCableARS;
 
   return {
     id: cod,
@@ -379,11 +384,11 @@ function armarCliente(cod, cli, mgrMap, portafolio, tcGlobal = {}) {
     dolares: {
       valorUSD: (tcMep > 0 ? valorMepARS / tcMep : 0) + (tcCable > 0 ? valorCableARS / tcCable : 0),
       valorARS: valorDolaresARS,
-      cuentaCorrienteUSD: (ctaCteUsd ? num(ctaCteUsd.Cantidad || ctaCteUsd.Importe) : 0) + ef.USD,
-      cuentaCorrienteARS: (ctaCteUsd ? num(ctaCteUsd.Importe) : 0) + efUsdARS,
+      cuentaCorrienteUSD: (ctaCteUsd ? num(ctaCteUsd.Cantidad || ctaCteUsd.Importe) : 0) + efPrincipal,
+      cuentaCorrienteARS: (ctaCteUsd ? num(ctaCteUsd.Importe) : 0) + efPrincipalARS,
       // Desglose por cuenta: efectivo y títulos en USD MEP y en USD cable (cada uno en dólares de su cuenta).
-      mep: { efectivoUSD: (ctaMep ? num(ctaMep.Cantidad || 0) : 0) + ef.USD, efectivoARS: (ctaMep ? num(ctaMep.Importe) : 0) + efUsdARS, valorUSD: tcMep > 0 ? valorMepARS / tcMep : 0, valorARS: valorMepARS, tc: tcMep },
-      cable: { efectivoUSD: ctaCable ? num(ctaCable.Cantidad || 0) : 0, efectivoARS: ctaCable ? num(ctaCable.Importe) : 0, valorUSD: tcCable > 0 ? valorCableARS / tcCable : 0, valorARS: valorCableARS, tc: tcCable },
+      mep: { efectivoUSD: (ctaMep ? num(ctaMep.Cantidad || 0) : 0) + efMep, efectivoARS: (ctaMep ? num(ctaMep.Importe) : 0) + efMepARS, valorUSD: tcMep > 0 ? valorMepARS / tcMep : 0, valorARS: valorMepARS, tc: tcMep },
+      cable: { efectivoUSD: (ctaCable ? num(ctaCable.Cantidad || 0) : 0) + efCable, efectivoARS: (ctaCable ? num(ctaCable.Importe) : 0) + efCableARS, valorUSD: tcCable > 0 ? valorCableARS / tcCable : 0, valorARS: valorCableARS, tc: tcCable },
     },
     detallePesos,
     detalleDolares,
@@ -754,6 +759,9 @@ app.post('/api/cuenta/:id/pulso', requireAuth, async (req, res) => {
           if (!r || r.IsOK === false) throw new Error(String(r && r.Error || 'sin respuesta').slice(0, 120));
           portafolioFresco[id] = { ...parsePortafolio(r), ts: Date.now() };
         });
+        // Las operaciones del día de esta cuenta también al momento: una venta o compra recién hecha ya cambia la posición que se muestra
+        // (la tenencia de Gallo no la tiene hasta que liquida).
+        try { await historial.refrescarCuentaHoy(id); } catch (e) { /* sin operaciones del día: queda lo anterior */ }
         const cambio = !!antes && firmaCuenta(antes) !== firmaCuenta(portafolioFresco[id]);
         const cambios = [];
         if (cambio) {
