@@ -10,7 +10,8 @@
 //   ANTHROPIC_API_KEY    para redactar con IA (opcional: sin clave se escribe a mano)
 //   ANTHROPIC_WORKSPACE_ID  solo si la clave es de usuario (sk-ant-usr-...): el ID del espacio de trabajo (wrkspc_...)
 //   MAIL_ENVIO_MASIVO=1  habilita el envío a varios destinatarios (apagado por defecto)
-//   MAIL_LOTE (20) y MAIL_PAUSA_MS (4000)   cuántos mails por tanda y la pausa entre tandas
+//   MAIL_POR_MINUTO (20)  ritmo del envío masivo. Los servidores de correo cortan con "421 Try again later" si se
+//                         pasa de su tope (Office 365 acepta unos 30 por minuto); conviene quedar por debajo.
 
 const fs = require('fs');
 const path = require('path');
@@ -44,8 +45,7 @@ const cfg = () => ({
   ia: (process.env.ANTHROPIC_API_KEY || '').trim(),
   iaEspacio: (process.env.ANTHROPIC_WORKSPACE_ID || '').trim(), // solo para claves de usuario (sk-ant-usr-), que no están atadas a un espacio de trabajo
   masivo: ['1', 'true', 'si'].includes(String(process.env.MAIL_ENVIO_MASIVO || '').toLowerCase()),
-  lote: Math.max(1, Number(process.env.MAIL_LOTE || 20)),
-  pausa: Math.max(0, Number(process.env.MAIL_PAUSA_MS || 4000)),
+  porMinuto: Math.min(120, Math.max(1, Number(process.env.MAIL_POR_MINUTO || 20))),
 });
 const smtpListo = c => !!(c.host && c.user && c.pass && c.from);
 
@@ -162,9 +162,16 @@ const campos = b => ({
 });
 
 // ---------- Envío ----------
-function transporte(c) {
-  return nodemailer.createTransport({ host: c.host, port: c.port, secure: c.port === 465, auth: { user: c.user, pass: c.pass }, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000 });
+function transporte(c, { pool = false } = {}) {
+  const base = { host: c.host, port: c.port, secure: c.port === 465, auth: { user: c.user, pass: c.pass }, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000 };
+  // Envío masivo: una sola conexión reutilizada (sin volver a iniciar sesión por cada mail), renovada cada 50 mails.
+  return nodemailer.createTransport(pool ? { ...base, pool: true, maxConnections: 1, maxMessages: 50 } : base);
 }
+// "Probá más tarde": códigos 4xx (421 Try again later, 450/451/452, 454) y cortes de conexión. No es culpa del
+// destinatario: hay que esperar y reintentar el mismo mail. Un 5xx (casilla inexistente, rechazo) es definitivo.
+const esTemporal = e => (e && e.responseCode >= 400 && e.responseCode < 500) || ['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'ECONNRESET'].includes(e && e.code) && !(e.responseCode >= 500);
+const ESPERAS_REINTENTO = [30, 60, 120, 240, 300].map(s => s * 1000); // ~12 minutos en total antes de darse por vencido
+const dormir = ms => new Promise(r => setTimeout(r, ms));
 async function enviarUno(tr, c, { a, mail, nombre, prefijoAsunto = '', adjuntos: extra = [] }) {
   const m = campos(mail), saludo = saludoDe(nombre);
   const adjuntos = Object.entries(IMAGENES).filter(([, p]) => fs.existsSync(p)).map(([cid, p]) => ({ filename: cid + '.png', path: p, cid })).concat(extra);
@@ -232,7 +239,7 @@ function registrar(app, { requireAuth, comitentes }) {
   app.get('/api/mails/estado', requireAuth, soloAlyc, async (req, res) => {
     const c = cfg(); const d = await destinatarios();
     res.json({
-      ok: true, smtp: smtpListo(c), desde: c.from || null, ia: !!c.ia, masivo: c.masivo, lote: c.lote,
+      ok: true, smtp: smtpListo(c), desde: c.from || null, ia: !!c.ia, masivo: c.masivo, porMinuto: c.porMinuto,
       faltan: [...(smtpListo(c) ? [] : ['MAIL_SMTP_HOST, MAIL_SMTP_USER, MAIL_SMTP_PASS y MAIL_FROM']), ...(c.ia ? [] : ['ANTHROPIC_API_KEY (para redactar con IA)'])],
       destinatarios: { mails: d.length, validos: d.filter(x => x.valido && !x.baja).length, bajas: d.filter(x => x.baja).length, invalidos: d.filter(x => !x.valido).length },
     });
@@ -356,16 +363,32 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     const t = trabajos[id] = { id, estado: 'enviando', total: lista.length, enviados: 0, fallidos: 0, asunto: limpiaLinea(asunto), por: req.sesion.email, inicio: new Date().toISOString(), errores: [], adjuntos: adj.files.map(f => f.filename) };
     anotar({ ts: t.inicio, tipo: 'inicio', id, por: t.por, asunto: t.asunto, total: t.total, adjuntos: t.adjuntos, destinatarios: lista.map(d => d.email), mail: { asunto: t.asunto, titulo: limpiaLinea(mail.titulo), segmento: limpiaLinea(mail.segmento), cuerpo: String(mail.cuerpo || ''), botonTexto: limpiaLinea(mail.botonTexto), botonUrl: limpiaLinea(mail.botonUrl) } });
     res.json({ ok: true, id, total: t.total });
-    // Segundo plano: tandas de MAIL_LOTE con pausa; un fallo no frena al resto.
+    // Segundo plano, a MAIL_POR_MINUTO. Un rechazo definitivo (5xx) se anota y se sigue con el próximo. Un "probá más
+    // tarde" (421 y demás 4xx) no es del destinatario: se espera y se reintenta el mismo mail; si el servidor sigue sin
+    // aceptar, el envío se frena y los que quedan figuran como "no se llegaron a mandar", listos para el reenvío.
     (async () => {
-      const tr = transporte(c);
-      for (let i = 0; i < lista.length; i += c.lote) {
-        for (const d of lista.slice(i, i + c.lote)) {
-          try { await enviarUno(tr, c, { a: d.email, mail, nombre: d.nombre, adjuntos: adj.files }); t.enviados++; anotar({ ts: new Date().toISOString(), tipo: 'ok', id, a: d.email }); }
-          catch (e) { t.fallidos++; t.errores.push({ a: d.email, error: String(e.message).slice(0, 120) }); anotar({ ts: new Date().toISOString(), tipo: 'error', id, a: d.email, error: String(e.message).slice(0, 160) }); }
+      const ritmo = Math.ceil(60000 / c.porMinuto);
+      let tr = transporte(c, { pool: true });
+      try {
+        for (let i = 0; i < lista.length; i++) {
+          const d = lista[i], desde = Date.now();
+          for (let intento = 0; ; intento++) {
+            try { await enviarUno(tr, c, { a: d.email, mail, nombre: d.nombre, adjuntos: adj.files }); t.enviados++; anotar({ ts: new Date().toISOString(), tipo: 'ok', id, a: d.email }); break; }
+            catch (e) {
+              if (esTemporal(e) && intento < ESPERAS_REINTENTO.length) {
+                t.espera = { hasta: new Date(Date.now() + ESPERAS_REINTENTO[intento]).toISOString(), motivo: String(e.message).slice(0, 120) };
+                tr.close(); await dormir(ESPERAS_REINTENTO[intento]); tr = transporte(c, { pool: true }); t.espera = null;
+                continue;
+              }
+              if (esTemporal(e)) throw new Error('El servidor de correo dejó de aceptar mails (' + String(e.message).slice(0, 120) + '). Se frenó el envío: reenviá a los que faltan más tarde.');
+              t.fallidos++; t.errores.push({ a: d.email, error: String(e.message).slice(0, 120) }); anotar({ ts: new Date().toISOString(), tipo: 'error', id, a: d.email, error: String(e.message).slice(0, 160) });
+              break;
+            }
+          }
+          const resto = ritmo - (Date.now() - desde);
+          if (i + 1 < lista.length && resto > 0) await dormir(resto);
         }
-        if (i + c.lote < lista.length && c.pausa) await new Promise(r => setTimeout(r, c.pausa));
-      }
+      } finally { tr.close(); }
       t.estado = 'terminado'; t.fin = new Date().toISOString();
       anotar({ ts: t.fin, tipo: 'fin', id, enviados: t.enviados, fallidos: t.fallidos });
     })().catch(e => { t.estado = 'error'; t.error = String(e.message).slice(0, 200); anotar({ ts: new Date().toISOString(), tipo: 'fin', id, enviados: t.enviados, fallidos: t.fallidos, error: t.error }); });
