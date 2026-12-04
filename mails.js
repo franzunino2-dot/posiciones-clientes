@@ -282,9 +282,14 @@ const campos = b => ({
 });
 
 // ---------- Envío ----------
-function transporte(c) {
-  return nodemailer.createTransport({ host: c.host, port: c.port, secure: c.port === 465, auth: { user: c.user, pass: c.pass }, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000 });
+function transporte(c, agrupado) {
+  // Envío a varios: una sola conexión reutilizada (un solo login para cientos de mails). Sin eso cada mail abre una conexión y vuelve a
+  // iniciar sesión, y Google corta con "Too many login attempts" (454) después de unas decenas: pasó el 04/12/2026 con 516 de 590 sin salir.
+  const pool = agrupado ? { pool: true, maxConnections: 1, maxMessages: 150, rateDelta: 1000, rateLimit: 3 } : {};
+  return nodemailer.createTransport({ host: c.host, port: c.port, secure: c.port === 465, auth: { user: c.user, pass: c.pass }, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000, ...pool });
 }
+// Errores que conviene reintentar después de esperar (límites de Google, servidor ocupado, cortes de red) y no darlos por perdidos.
+const esTemporal = e => /too many login|\b454\b|\b421\b|\b451\b|\b452\b|timeout|ETIMEDOUT|ECONNRESET|ECONNECTION|ESOCKET|EAI_AGAIN|greeting/i.test(String((e && (e.message + ' ' + (e.code || '') + ' ' + (e.responseCode || ''))) || e));
 async function enviarUno(tr, c, { a, mail, nombre, prefijoAsunto = '', adjuntos: extra = [], propio = null }) {
   // Mail armado afuera: sale tal cual, con sus imágenes como adjuntos en línea y los adjuntos del panel.
   if (propio) {
@@ -482,7 +487,7 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     if (mail.reanudar) {
       const previo = enviosDelLog()[String(mail.reanudar)];
       if (!previo) return res.status(400).json({ ok: false, error: 'El envío que se quiere retomar no existe.' });
-      if (previo.fin) return res.status(400).json({ ok: false, error: 'Ese envío terminó: no hay nada que retomar.' });
+      if (previo.fin && !previo.fallidos.some(a => !previo.ok.has(a))) return res.status(400).json({ ok: false, error: 'Ese envío terminó: no hay nada que retomar.' });
       lista = lista.filter(d => !previo.ok.has(d.email));
       reanudaDe = previo.id;
     }
@@ -497,14 +502,27 @@ Respondé SOLO con JSON válido con estas claves: {"asunto": "hasta 70 caractere
     res.json({ ok: true, id, total: t.total });
     // Segundo plano: tandas de MAIL_LOTE con pausa; un fallo no frena al resto.
     (async () => {
-      const tr = transporte(c);
+      const tr = transporte(c, true);
+      const espera = ms => new Promise(r => setTimeout(r, ms));
       for (let i = 0; i < lista.length; i += c.lote) {
         for (const d of lista.slice(i, i + c.lote)) {
-          try { await enviarUno(tr, c, { a: d.email, mail, nombre: d.nombre, adjuntos: adj.files, propio }); t.enviados++; anotar({ ts: new Date().toISOString(), tipo: 'ok', id, a: d.email }); }
-          catch (e) { t.fallidos++; t.errores.push({ a: d.email, error: String(e.message).slice(0, 120) }); anotar({ ts: new Date().toISOString(), tipo: 'error', id, a: d.email, error: String(e.message).slice(0, 160) }); }
+          // Hasta 4 intentos: ante un error temporal se espera (30 s, 2 min, 5 min) y se reintenta; un error definitivo (mail inválido, rechazo) no.
+          let ultimo = null;
+          for (let intento = 0; intento < 4; intento++) {
+            try { await enviarUno(tr, c, { a: d.email, mail, nombre: d.nombre, adjuntos: adj.files, propio }); ultimo = null; break; }
+            catch (e) {
+              ultimo = e;
+              if (!esTemporal(e) || intento === 3) break;
+              anotar({ ts: new Date().toISOString(), tipo: 'espera', id, a: d.email, error: String(e.message).slice(0, 100), intento: intento + 1 });
+              await espera([30000, 120000, 300000][intento]);
+            }
+          }
+          if (!ultimo) { t.enviados++; anotar({ ts: new Date().toISOString(), tipo: 'ok', id, a: d.email }); }
+          else { t.fallidos++; t.errores.push({ a: d.email, error: String(ultimo.message).slice(0, 120) }); anotar({ ts: new Date().toISOString(), tipo: 'error', id, a: d.email, error: String(ultimo.message).slice(0, 160) }); }
         }
-        if (i + c.lote < lista.length && c.pausa) await new Promise(r => setTimeout(r, c.pausa));
+        if (i + c.lote < lista.length && c.pausa) await espera(c.pausa);
       }
+      try { tr.close(); } catch (e) { /* ya cerrado */ }
       t.estado = 'terminado'; t.fin = new Date().toISOString();
       anotar({ ts: t.fin, tipo: 'fin', id, enviados: t.enviados, fallidos: t.fallidos });
     })().catch(e => { t.estado = 'error'; t.error = String(e.message).slice(0, 200); });
@@ -641,9 +659,10 @@ El detalle tiene de 4 a 10 filas con los datos de la operación, por ejemplo: Cu
     const log = enviosDelLog(), vivos = { ...trabajos };
     const delLog = Object.values(log).filter(t => t.inicio && !vivos[t.id]).map(t => ({
       id: t.id, asunto: t.asunto, total: t.total, enviados: t.ok.size, fallidos: t.fallidos.length, inicio: t.inicio, por: t.por, errores: [],
-      estado: t.fin ? 'terminado' : t.reanudado ? 'reanudado' : 'cortado',
+      estado: t.fin ? (t.fallidos.some(a => !t.ok.has(a)) && !t.reanudado ? 'con-fallas' : 'terminado') : t.reanudado ? 'reanudado' : 'cortado',
     }));
-    const todos = [...Object.values(vivos), ...delLog].sort((a, b) => b.inicio.localeCompare(a.inicio)).slice(0, 10);
+    const vivosConEstado = Object.values(vivos).map(v => { const l = log[v.id]; return v.estado === 'terminado' && l && !l.reanudado && l.fallidos.some(a => !l.ok.has(a)) ? { ...v, estado: 'con-fallas' } : v; });
+    const todos = [...vivosConEstado, ...delLog].sort((a, b) => b.inicio.localeCompare(a.inicio)).slice(0, 10);
     res.json({ ok: true, envios: todos });
   });
   // Mails a los que ya les llegó un envío (para retomar uno cortado sin repetirle el mail a nadie).
