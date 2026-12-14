@@ -63,6 +63,7 @@ function calTotales(filas) {
 
 function renderCalendario(clientes) {
   const el = document.getElementById("view-calendario");
+  cargarCobros();
   if (PAGOS_ESTADO === "pendiente") cargarPagosCliente().then(() => { if (vistaActual === "calendario") renderCalendario(getClientes()); });
   if (PAGOS_ESTADO === "cargando") setTimeout(() => { if (vistaActual === "calendario" && PAGOS_ESTADO !== "cargando") renderCalendario(getClientes()); else if (vistaActual === "calendario" && PAGOS_ESTADO === "cargando") renderCalendario(getClientes()); }, 800);
   const cab = `
@@ -147,6 +148,7 @@ function renderCalendario(clientes) {
   const productoresCal = Object.values(porProd).sort((a, b) => a.nombre.localeCompare(b.nombre));
   const foco = document.activeElement && document.activeElement.id === "calQ";
   const sinCobros = COBROS_ESTADO === "listo" && !(COBROS || []).length;
+  const avisoCobros = COBROS_ESTADO === "error" ? `<p class="mk-vacio" style="color:var(--red,#f87171)">No se pudieron cargar los cobros ya acreditados. ${esc(COBROS_ERROR)}</p>` : "";
 
   el.innerHTML = cab + `
     <div class="mk-pills">
@@ -162,6 +164,7 @@ function renderCalendario(clientes) {
       ${CAL_HORIZONTES.map(([v, n]) => `<button class="${CAL.horizonte === v ? "on" : ""}" onclick="calSet('horizonte','${v}')">${n}</button>`).join("")}
       <input type="search" id="calQ" placeholder="Ticker o comitente…" value="${esc(CAL.q)}" oninput="calBuscar(this.value)" style="margin-left:auto">
     </div>
+    ${avisoCobros}
     ${filas.length ? `<div class="cal-tiles">${tiles}</div>
     <section class="mk-card"><h3>PAGOS POR MES${mons.length > 1 ? "" : " · " + CAL.mon}</h3>
       ${mons.length > 1 ? `<div class="mk-pills">${mons.map(m => `<button class="${CAL.mon === m ? "on" : ""}" onclick="calSet('mon','${m}')">${m}</button>`).join("")}</div>` : ""}
@@ -174,7 +177,7 @@ function renderCalendario(clientes) {
       ${filasTabla > CAL.mostrar ? `<p class="mk-nota">Se muestran los primeros ${CAL.mostrar} ${CAL.vista === "venc" ? "vencimientos" : "pagos"} de cada sección (hasta ${filasTabla}). <a href="#" onclick="calMas();return false">Mostrar más</a> · las descargas llevan todos.</p>` : ""}
       <p class="mk-nota">Por cobrar: montos teóricos del cronograma de cada emisión sobre el VN que tiene cada cliente, en la moneda de cada instrumento. Fuente: bonistas.com y cronogramas de ONs. Ya cobrado: lo que Gallo acreditó en cada cuenta (renta y amortización juntas, sin desglose ni VN).${sinCobros ? " Todavía no hay cobros cargados desde Gallo." : ""}</p>
     </section>`
-    : `<p class="mk-vacio">${clientes.length ? (CAL.estado === "cob" ? "No hay cobros registrados con estos filtros." : "No hay pagos con estos filtros.") : "Todavía no hay clientes cargados."}</p>`}`;
+    : `<p class="mk-vacio">${clientes.length ? (CAL.estado === "cob" ? (COBROS_ESTADO === "error" ? "" : "No hay cobros registrados con estos filtros.") : "No hay pagos con estos filtros.") : "Todavía no hay clientes cargados."}</p>`}`;
   if (foco) { const i = document.getElementById("calQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
 }
 

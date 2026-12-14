@@ -11,21 +11,28 @@ let ACT = null;                   // movimientos del comitente: [{ f, a, m, t, c
 let ACT_ESTADO = "pendiente";      // pendiente | cargando | listo
 
 let COBROS = null;                 // rentas y amortizaciones YA cobradas (filas RTA de Gallo): [{ id, f, t, e, m, i }]
-let COBROS_ESTADO = "pendiente";   // pendiente | cargando | listo
+let COBROS_ESTADO = "pendiente";   // pendiente | cargando | listo | error
+let COBROS_ERROR = "";             // por qué no se pudieron cargar (se muestra en los calendarios)
+let COBROS_INTENTO = 0;            // hora del último intento fallido (se reintenta pasados 15 s)
 
 async function cargarCobros() {
+  if (COBROS_ESTADO === "error" && Date.now() - COBROS_INTENTO > 15000) COBROS_ESTADO = "pendiente"; // reintenta al volver a abrir el calendario
   if (COBROS_ESTADO !== "pendiente") return;
   COBROS_ESTADO = "cargando";
-  let lista = null;
-  try {
-    if (sesion && sesion.token) {
+  let lista = null, error = "";
+  if (!(sesion && sesion.token)) error = ""; // sin sesión en vivo (demo): no hay cobros reales y no es un error
+  else {
+    try {
       const r = await fetch("/api/cobros", { headers: { Authorization: "Bearer " + sesion.token } });
-      const j = await r.json();
-      if (j.ok) lista = j.cobros;
-    }
-  } catch (e) { /* sin backend (demo): no hay cobros reales que mostrar */ }
-  COBROS = lista || [];
-  COBROS_ESTADO = "listo";
+      if (r.status === 404) error = "El servidor todavía no tiene la ruta de cobros: reinicialo (iniciar.bat) para que tome la actualización.";
+      else {
+        const j = await r.json();
+        if (j.ok) lista = j.cobros; else error = j.error || "El servidor no pudo traer los cobros.";
+      }
+    } catch (e) { error = "No se pudo consultar el servidor de cobros."; }
+  }
+  if (error) { COBROS_ESTADO = "error"; COBROS_ERROR = error; COBROS_INTENTO = Date.now(); COBROS = []; }
+  else { COBROS = lista || []; COBROS_ESTADO = "listo"; COBROS_ERROR = ""; }
   if (clienteVista.id) renderCliente();
   else if (typeof vistaActual !== "undefined" && vistaActual === "calendario") renderCalendario(getClientes());
 }
@@ -839,7 +846,7 @@ function cvCalendario(cli) {
       </div>
       <div class="cv-semana">${["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map(d => `<span>${d}</span>`).join("")}</div>
       <div class="cv-mes">${celdas}</div>
-      <p class="cv-nota">Tocá un día con pagos para ver el detalle. Lo cobrado sale de lo que se acreditó en tu cuenta.</p>`,
+      <p class="cv-nota">Tocá un día con pagos para ver el detalle. Lo cobrado sale de lo que se acreditó en tu cuenta.</p>${COBROS_ESTADO === "error" ? `<p class="cv-nota cv-rojo">No se pudieron cargar los cobros ya acreditados. ${esc(COBROS_ERROR)}</p>` : ""}`,
       `<div class="cv-nav"><button onclick="cvMes(-1)" aria-label="Mes anterior">‹</button><button onclick="cvMes(1)" aria-label="Mes siguiente">›</button></div>`)}
     ${cvTarjeta("Cashflows", `
       <div class="cv-filtros">
