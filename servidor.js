@@ -673,6 +673,28 @@ app.get('/api/pagos', requireAuth, async (req, res) => {
   catch (e) { res.status(502).json({ ok: false, error: e.message }); }
 });
 
+// Rentas y amortizaciones YA COBRADAS: son las filas RTA de los libros de cada cuenta (pesos y dólares), es decir lo que Gallo
+// acreditó de verdad, no el cronograma teórico. Gallo las junta en una sola fila por pago (renta y amortización sin separar).
+// Cada sesión recibe solo las cuentas que ve (comitentesVisibles): el comitente la suya, el productor las de su cartera, la ALyC todas.
+app.get('/api/cobros', requireAuth, async (req, res) => {
+  try {
+    const visibles = await comitentesVisibles(req.sesion);
+    const cobros = [];
+    visibles.forEach(c => {
+      const h = historial.crudoDe(c.id);
+      if (!h) return;
+      [...(h.pesos || []), ...(h.usd || [])].forEach(x => {
+        if (x.c !== 'RTA' || !x.i || !/^\d{4}-\d{2}-\d{2}$/.test(x.f || '')) return;
+        const e = String(x.e || '');
+        cobros.push({ id: c.id, f: x.f, t: x.t || e.split(/[\s-]/)[0], e, m: x.m === 'USD' ? 'USD' : 'ARS', i: x.i });
+      });
+    });
+    res.json({ ok: true, cobros });
+  } catch (e) {
+    res.status(502).json({ ok: false, error: e.message });
+  }
+});
+
 // ---------- Actividad (movimientos de la cuenta) ----------
 // actividad.json (gitignored, solo en esta máquina) = { "1238": [ { f, a, d, m, t, c, q, p, n } ] }. Cada comitente
 // ve solo la suya; el productor, las de su cartera; la ALyC, todas (lo decide comitentesVisibles).

@@ -186,6 +186,10 @@
   .cal-col .cal-stack i { display: block; width: 100%; }
   .cal-col .cal-stack i.cup { background: var(--accent); border-radius: 3px 3px 0 0; }
   .cal-col .cal-stack i.am { background: var(--green); }
+  .cal-col .cal-stack i.cob { background: #94a3b8; border-radius: 3px 3px 0 0; }
+  tr.cal-sec td { background: var(--bg-card); font-weight: 700; letter-spacing: .06em; color: var(--text); font-size: 12px; border-top: 2px solid var(--border); }
+  tr.cal-cob td { color: var(--muted); }
+  .cal-cobrado { color: var(--muted); font-size: 11px; font-weight: 600; }
   .cal-col .cal-m { font-size: 11px; color: var(--muted); }
   .cal-ley { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 8px; }
   .cal-ley i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
@@ -543,6 +547,14 @@
   .cv-pt.cfam { background: var(--ink); }
   .cv-pt.cfint { background: var(--accent-soft); }
   .cv-der b { white-space: nowrap; }
+  /* Lo ya cobrado: gris azulado con tilde, para distinguirlo de lo que falta cobrar */
+  .cv-pt.cob, .cv-pt.cfcob { background: var(--slate); }
+  .cv-tag.cob { background: #e6edf1; color: var(--ink-muted); }
+  .cv-dia.pasado { background: #edf1f4; }
+  .cv-dia.pasado .cv-dtot { color: var(--ink-muted); }
+  .cv-mod-ev.cob { background: #edf1f4; }
+  tr.cv-cobrado td { color: var(--ink-muted); }
+  .cv-cf-col i.cob { background: var(--slate); border-radius: 3px 3px 0 0; }
   .cv-tags { display: flex; gap: 4px; flex-wrap: wrap; }
   .cv-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 5px; }
   .cv-tag.cup { background: #d6ecf4; color: var(--deep-hover); }

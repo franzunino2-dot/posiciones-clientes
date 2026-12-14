@@ -10,6 +10,39 @@ Object.assign(clienteVista, { calTipo: "Todos", cashModo: "grafico", cashTicker:
 let ACT = null;                   // movimientos del comitente: [{ f, a, m, t, c, q, p, n }]
 let ACT_ESTADO = "pendiente";      // pendiente | cargando | listo
 
+let COBROS = null;                 // rentas y amortizaciones YA cobradas (filas RTA de Gallo): [{ id, f, t, e, m, i }]
+let COBROS_ESTADO = "pendiente";   // pendiente | cargando | listo
+
+async function cargarCobros() {
+  if (COBROS_ESTADO !== "pendiente") return;
+  COBROS_ESTADO = "cargando";
+  let lista = null;
+  try {
+    if (sesion && sesion.token) {
+      const r = await fetch("/api/cobros", { headers: { Authorization: "Bearer " + sesion.token } });
+      const j = await r.json();
+      if (j.ok) lista = j.cobros;
+    }
+  } catch (e) { /* sin backend (demo): no hay cobros reales que mostrar */ }
+  COBROS = lista || [];
+  COBROS_ESTADO = "listo";
+  if (clienteVista.id) renderCliente();
+  else if (typeof vistaActual !== "undefined" && vistaActual === "calendario") renderCalendario(getClientes());
+}
+
+// Gallo nombra la misma especie con sufijo D/C/O según la plaza (AL30, AL30D): para cruzar cobros y cronograma se compara la base.
+const baseTicker = t => { const T = String(t).toUpperCase(); return "DCO".includes(T.slice(-1)) && !/\d/.test(T.slice(-1)) ? T.slice(0, -1) : T; };
+
+// Lo ya cobrado por la cuenta, como eventos del calendario. El monto en dólares se pasa a pesos al tipo de cambio de hoy (solo para sumar y mostrar).
+function eventosCobrados(cli) {
+  const tc = cli.tc || 0, hoy = todayStr(), tiene = {};
+  posicionesCliente(cli).forEach(p => { tiene[baseTicker(p.t)] = p; });
+  return (COBROS || []).filter(c => c.id === cli.id && c.f <= hoy).map(c => {
+    const p = tiene[baseTicker(c.t)];
+    return { t: c.t, n: p ? p.n : String(c.e || "").replace(/^[A-Z0-9]{2,8}\s*-\s*/, ""), fecha: c.f, tipo: "Cobrado", cobrado: true, mon: c.m, orig: c.i, ars: c.m === "USD" ? c.i * tc : c.i, vn: null, clase: p ? claseActivo(p) : "Bono" };
+  });
+}
+
 let PAGOS = null;            // { bonistas: { SIMBOLO: [[fecha, cupon, amort, moneda]] }, ons: { BASE: { moneda, flujos } } }
 let PAGOS_ESTADO = "pendiente"; // pendiente | cargando | listo | error
 
@@ -75,6 +108,7 @@ function posicionesCliente(cli) {
 }
 
 async function cargarPagosCliente() {
+  cargarCobros();
   if (PAGOS_ESTADO !== "pendiente") return;
   PAGOS_ESTADO = "cargando";
   let data = null;
@@ -652,14 +686,19 @@ function cvModalDia(cli, eventos) {
   const f = clienteVista.dia;
   const del = eventos.filter(e => e.fecha === f);
   if (!del.length) return "";
-  const nCup = del.filter(e => e.tipo === "Cupón").length, nAm = del.filter(e => e.tipo === "Amortización").length;
+  const nCup = del.filter(e => e.tipo === "Cupón").length, nAm = del.filter(e => e.tipo === "Amortización").length, nCob = del.filter(e => e.cobrado).length;
   const total = del.reduce((a, e) => a + e.ars, 0);
   const porTicker = {};
   del.forEach(e => (porTicker[e.t] = porTicker[e.t] || []).push(e));
   const bloques = Object.entries(porTicker).map(([t, lista]) => `
     <div class="cv-mod-bloque">
       <div class="cv-mod-t"><b>${esc(t)}</b><span class="cv-sub">${esc(lista[0].clase)} · ${esc(titulo(lista[0].n))}</span></div>
-      ${lista.map(e => `
+      ${lista.map(e => e.cobrado ? `
+        <div class="cv-mod-ev cob">
+          <div class="cv-mod-h"><span><i class="cv-pt cob"></i>Cobrado</span><b>${fmtMon(cli, e.ars)}</b></div>
+          <div class="cv-mod-d"><span>Renta y amortización acreditadas en tu cuenta</span><span></span></div>
+          ${e.mon === "USD" ? `<div class="cv-mod-d"><span>Monto original</span><span>USD ${fmtMoney(e.orig, 2)}</span></div>` : ""}
+        </div>` : `
         <div class="cv-mod-ev">
           <div class="cv-mod-h"><span><i class="cv-pt ${e.tipo === "Cupón" ? "cup" : "am"}"></i>${e.tipo}</span><b>${fmtMon(cli, e.ars)}</b></div>
           <div class="cv-mod-d"><span>Cantidad (VN)</span><span>${fmtMoney(e.vn, 0)}</span></div>
@@ -673,7 +712,7 @@ function cvModalDia(cli, eventos) {
         <button class="cv-x" onclick="cvCerrarDia()" aria-label="Cerrar">×</button>
         <h3>${fechaLarga(f)}</h3>
         <div class="cv-mod-res">
-          <span>${nCup ? `<span class="cv-tag cup">${nCup} Cupón</span>` : ""}${nAm ? `<span class="cv-tag am">${nAm} Amortización</span>` : ""}</span>
+          <span>${nCup ? `<span class="cv-tag cup">${nCup} Cupón</span>` : ""}${nAm ? `<span class="cv-tag am">${nAm} Amortización</span>` : ""}${nCob ? `<span class="cv-tag cob">✓ ${nCob} Cobrado</span>` : ""}</span>
           <b>${fmtMon(cli, total)}</b>
         </div>
         ${bloques}
@@ -696,8 +735,14 @@ function cvCalendario(cli) {
   if (PAGOS_ESTADO === "cargando" || PAGOS_ESTADO === "pendiente") return cvTarjeta("Calendario de eventos", `<p class="cv-vacio">Cargando el calendario…</p>`);
   if (PAGOS_ESTADO === "error") return cvTarjeta("Calendario de eventos", `<p class="cv-vacio">No se pudo cargar el cronograma de pagos. Probá de nuevo más tarde.</p>`);
 
-  const todos = eventosPago(pagos, "Todos");
-  const eventos = eventosPago(pagos, clienteVista.calTipo);
+  // Lo que viene (cronograma) y lo ya cobrado (lo que Gallo acreditó). Si hoy ya figura cobrado, no se repite el cronograma de hoy.
+  const cobrados = eventosCobrados(cli);
+  const clavesCobro = new Set(cobrados.map(e => baseTicker(e.t) + "|" + e.fecha));
+  const futuros = eventosPago(pagos, "Todos").filter(e => !clavesCobro.has(baseTicker(e.t) + "|" + e.fecha));
+  const ordenar = lista => lista.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.t.localeCompare(b.t));
+  const todos = ordenar([...futuros, ...cobrados]);
+  const filtro = clienteVista.calTipo;
+  const eventos = filtro === "Cobrados" ? cobrados : filtro === "Todos" ? todos : futuros.filter(e => e.tipo === filtro);
   const prefijo = `${y}-${String(m + 1).padStart(2, "0")}`;
   const delMes = eventos.filter(e => e.fecha.startsWith(prefijo));
   const porDia = {};
@@ -710,51 +755,53 @@ function cvCalendario(cli) {
   for (let d = 1; d <= diasMes; d++) {
     const lista = porDia[d] || [];
     const fecha = `${prefijo}-${String(d).padStart(2, "0")}`;
-    const nCup = lista.filter(e => e.tipo === "Cupón").length, nAm = lista.filter(e => e.tipo === "Amortización").length;
+    const nCup = lista.filter(e => e.tipo === "Cupón").length, nAm = lista.filter(e => e.tipo === "Amortización").length, nCob = lista.filter(e => e.cobrado).length;
     const suma = lista.reduce((a, e) => a + e.ars, 0);
-    const tags = (nCup ? `<span class="cv-tag cup">•${nCup}</span>` : "") + (nAm ? `<span class="cv-tag am">•${nAm}</span>` : "");
-    celdas += `<div class="cv-dia ${fecha === hoyStr ? "hoy" : ""} ${lista.length ? "con" : ""}" ${lista.length ? `onclick="cvDia('${fecha}')" role="button" tabindex="0"` : ""}>
+    const tags = (nCup ? `<span class="cv-tag cup">•${nCup}</span>` : "") + (nAm ? `<span class="cv-tag am">•${nAm}</span>` : "") + (nCob ? `<span class="cv-tag cob">✓${nCob}</span>` : "");
+    celdas += `<div class="cv-dia ${fecha === hoyStr ? "hoy" : ""} ${lista.length ? "con" : ""} ${lista.length && lista.every(e => e.cobrado) ? "pasado" : ""}" ${lista.length ? `onclick="cvDia('${fecha}')" role="button" tabindex="0"` : ""}>
       <span class="cv-num">${d}</span>${tags ? `<div class="cv-tags">${tags}</div>` : ""}${lista.length ? `<span class="cv-dtot">${fmtCorto(cli, suma)}</span>` : ""}</div>`;
   }
-  const totalMes = delMes.reduce((a, e) => a + e.ars, 0);
+  const totalMes = delMes.reduce((a, e) => a + e.ars, 0), cobradoMes = delMes.filter(e => e.cobrado).reduce((a, e) => a + e.ars, 0);
 
-  // Cashflow de la cartera: todo lo que se cobra desde hoy, por mes.
+  // Cashflow de la cartera por mes: lo cobrado y lo que falta cobrar.
   const tickers = [...new Set(todos.map(e => e.t))].sort();
   const cf = clienteVista.cashTicker ? todos.filter(e => e.t === clienteVista.cashTicker) : todos;
   let cuerpoCf = "";
-  if (!cf.length) cuerpoCf = `<p class="cv-vacio">No hay pagos futuros${clienteVista.cashTicker ? " para ese activo" : " en esta cartera"}.</p>`;
+  if (!cf.length) cuerpoCf = `<p class="cv-vacio">No hay pagos${clienteVista.cashTicker ? " para ese activo" : " cobrados ni por cobrar en esta cartera"}.</p>`;
   else if (clienteVista.cashModo === "tabla") {
+    // Primero lo que falta cobrar (de la fecha más próxima), después lo cobrado (lo más reciente arriba).
+    const fila = [...cf.filter(e => !e.cobrado), ...cf.filter(e => e.cobrado).sort((a, b) => b.fecha.localeCompare(a.fecha))];
     cuerpoCf = `<div class="cv-tabla"><table>
-      <thead><tr><th>Fecha</th><th>Ticker</th><th>Tipo</th><th class="n">Cantidad (VN)</th><th class="n">Monto</th></tr></thead>
-      <tbody>${cf.slice(0, 80).map(e => `<tr><td class="nw">${fmtFecha(e.fecha)}</td><td><b>${esc(e.t)}</b></td><td><i class="cv-pt ${e.tipo === "Cupón" ? "cup" : "am"}"></i>${e.tipo}</td><td class="n">${fmtMoney(e.vn, 0)}</td><td class="n"><b>${fmtMon(cli, e.ars)}</b></td></tr>`).join("")}</tbody>
-    </table></div>${cf.length > 80 ? `<p class="cv-nota">Se muestran los primeros 80 pagos de ${cf.length}.</p>` : ""}`;
+      <thead><tr><th>Fecha</th><th>Ticker</th><th>Estado</th><th class="n">Cantidad (VN)</th><th class="n">Monto</th></tr></thead>
+      <tbody>${fila.slice(0, 80).map(e => `<tr class="${e.cobrado ? "cv-cobrado" : ""}"><td class="nw">${fmtFecha(e.fecha)}</td><td><b>${esc(e.t)}</b></td><td>${e.cobrado ? `<i class="cv-pt cob"></i>Cobrado` : `<i class="cv-pt ${e.tipo === "Cupón" ? "cup" : "am"}"></i>${e.tipo}`}</td><td class="n">${e.vn == null ? "—" : fmtMoney(e.vn, 0)}</td><td class="n"><b>${fmtMon(cli, e.ars)}</b></td></tr>`).join("")}</tbody>
+    </table></div>${fila.length > 80 ? `<p class="cv-nota">Se muestran los primeros 80 pagos de ${fila.length}.</p>` : ""}`;
   } else {
     const porMes = {};
-    cf.forEach(e => { const k = e.fecha.slice(0, 7); const x = porMes[k] || (porMes[k] = { cup: 0, am: 0 }); if (e.tipo === "Cupón") x.cup += e.ars; else x.am += e.ars; });
+    cf.forEach(e => { const k = e.fecha.slice(0, 7); const x = porMes[k] || (porMes[k] = { cup: 0, am: 0, cob: 0 }); if (e.cobrado) x.cob += e.ars; else if (e.tipo === "Cupón") x.cup += e.ars; else x.am += e.ars; });
     const claves = Object.keys(porMes).sort();
     const meses = []; // línea de tiempo continua, con los meses sin pagos vacíos
     for (let [yy, mm] = claves[0].split("-").map(Number); `${yy}-${String(mm).padStart(2, "0")}` <= claves[claves.length - 1];) { meses.push(`${yy}-${String(mm).padStart(2, "0")}`); mm++; if (mm > 12) { mm = 1; yy++; } }
-    const mx = Math.max(...meses.map(k => (porMes[k] ? porMes[k].cup + porMes[k].am : 0)), 1);
+    const mx = Math.max(...meses.map(k => (porMes[k] ? porMes[k].cup + porMes[k].am + porMes[k].cob : 0)), 1);
     cuerpoCf = `<div class="cv-cf"><div class="cv-cf-barras">${meses.map(k => {
-      const x = porMes[k] || { cup: 0, am: 0 }, tot = x.cup + x.am, [yy, mm] = k.split("-");
-      const tip = `${MESES[+mm - 1]} ${yy}: ${fmtMon(cli, tot)}${tot ? ` (amortización ${fmtMon(cli, x.am)}, interés ${fmtMon(cli, x.cup)})` : ""}`;
-      return `<div class="cv-cf-b" title="${esc(tip)}"><div class="cv-cf-col"><i class="cup" style="height:${x.cup / mx * 100}%"></i><i class="am" style="height:${x.am / mx * 100}%"></i></div><span>${+mm === 1 || k === meses[0] ? `${MESES[+mm - 1].slice(0, 3)} ${yy.slice(2)}` : MESES[+mm - 1].slice(0, 1)}</span></div>`;
+      const x = porMes[k] || { cup: 0, am: 0, cob: 0 }, tot = x.cup + x.am + x.cob, [yy, mm] = k.split("-");
+      const tip = `${MESES[+mm - 1]} ${yy}: ${fmtMon(cli, tot)}${tot ? (x.cob ? " (cobrado)" : ` (amortización ${fmtMon(cli, x.am)}, interés ${fmtMon(cli, x.cup)})`) : ""}`;
+      return `<div class="cv-cf-b ${x.cob ? "pasado" : ""}" title="${esc(tip)}"><div class="cv-cf-col"><i class="cup" style="height:${x.cup / mx * 100}%"></i><i class="am" style="height:${x.am / mx * 100}%"></i><i class="cob" style="height:${x.cob / mx * 100}%"></i></div><span>${+mm === 1 || k === meses[0] ? `${MESES[+mm - 1].slice(0, 3)} ${yy.slice(2)}` : MESES[+mm - 1].slice(0, 1)}</span></div>`;
     }).join("")}</div></div>
-    <div class="cv-leyenda-h"><span><i class="cv-pt cfam"></i>Amortización</span><span><i class="cv-pt cfint"></i>Interés</span><span class="cv-sub">Pasá el mouse por una barra para ver el detalle</span></div>`;
+    <div class="cv-leyenda-h"><span><i class="cv-pt cfam"></i>Amortización</span><span><i class="cv-pt cfint"></i>Interés</span><span><i class="cv-pt cfcob"></i>Cobrado</span><span class="cv-sub">Pasá el mouse por una barra para ver el detalle</span></div>`;
   }
 
   return `
     ${cvTarjeta(`${MESES[m]} ${y}`, `
       <div class="cv-cal-barra">
-        <div class="cv-leyenda-h"><span><i class="cv-pt cup"></i>Cupón</span><span><i class="cv-pt am"></i>Amortización</span></div>
+        <div class="cv-leyenda-h"><span><i class="cv-pt cup"></i>Cupón</span><span><i class="cv-pt am"></i>Amortización</span><span><i class="cv-pt cob"></i>Cobrado</span></div>
         <div class="cv-cal-der">
-          ${delMes.length ? `<span class="cv-sub">Total del mes <b>${fmtMon(cli, totalMes)}</b></span>` : ""}
-          <select onchange="cvCalTipo(this.value)">${["Todos", "Cupón", "Amortización"].map(t => `<option value="${t}" ${t === clienteVista.calTipo ? "selected" : ""}>${t === "Todos" ? "Todos los tipos" : t}</option>`).join("")}</select>
+          ${delMes.length ? `<span class="cv-sub">Total del mes <b>${fmtMon(cli, totalMes)}</b>${cobradoMes ? ` · cobrado <b>${fmtMon(cli, cobradoMes)}</b>` : ""}</span>` : ""}
+          <select onchange="cvCalTipo(this.value)">${["Todos", "Cupón", "Amortización", "Cobrados"].map(t => `<option value="${t}" ${t === clienteVista.calTipo ? "selected" : ""}>${t === "Todos" ? "Todos los tipos" : t}</option>`).join("")}</select>
         </div>
       </div>
       <div class="cv-semana">${["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map(d => `<span>${d}</span>`).join("")}</div>
       <div class="cv-mes">${celdas}</div>
-      <p class="cv-nota">Tocá un día con pagos para ver el detalle.</p>`,
+      <p class="cv-nota">Tocá un día con pagos para ver el detalle. Lo cobrado sale de lo que se acreditó en tu cuenta.</p>`,
       `<div class="cv-nav"><button onclick="cvMes(-1)" aria-label="Mes anterior">‹</button><button onclick="cvMes(1)" aria-label="Mes siguiente">›</button></div>`)}
     ${cvTarjeta("Cashflows", `
       <div class="cv-filtros">
@@ -762,6 +809,6 @@ function cvCalendario(cli) {
         <select onchange="cvCash('cashTicker', this.value)"><option value="">Todos los activos</option>${tickers.map(t => `<option ${t === clienteVista.cashTicker ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
       </div>
       ${cuerpoCf}
-      <p class="cv-nota">Cupones y amortizaciones de los bonos, letras y obligaciones negociables de tu cartera, calculados sobre los nominales que tenés hoy. Los pagos en dólares se convierten al tipo de cambio actual de tu cuenta. Los dividendos de acciones no están incluidos.</p>`)}
+      <p class="cv-nota">Por cobrar: cupones y amortizaciones de los bonos, letras y obligaciones negociables de tu cartera, calculados sobre los nominales que tenés hoy. Cobrado: lo que se acreditó en tu cuenta (renta y amortización juntas). Los pagos en dólares se convierten al tipo de cambio actual de tu cuenta. Los dividendos de acciones no están incluidos.</p>`)}
     ${clienteVista.dia ? cvModalDia(cli, todos) : ""}`;
 }
