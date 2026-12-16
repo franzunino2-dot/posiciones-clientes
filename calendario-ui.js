@@ -125,11 +125,11 @@ function renderCalendario(clientes) {
         cuerpo += mesFila(g) + `<tr class="clic ${g.fecha === hoy ? "hoy" : ""} ${esCob ? "cal-cob" : ""}" onclick="calAbrir('${esc(g.k)}')" title="Ver quiénes cobran"><td class="nw">${fmtFecha(g.fecha)}${esCob ? tildado : corte(g.fecha)}</td><td>${ab ? "▾" : "▸"} <b>${g.cli.length}</b> ${g.cli.length === 1 ? "comitente" : "comitentes"}</td>
           <td><b>${esc(g.t)}</b>${g.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(g.nombre)}</td><td>${vnTxt(g.vn)}</td>
           ${split(g)}<td><b>${calNum(g.total)}</b></td><td>${g.mon}</td></tr>`;
-        if (ab) cuerpo += `<tr><td colspan="9" style="background:var(--bg-card2);padding:8px 16px"><div class="table-wrap"><table><thead><tr><th>Comitente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>${esCob ? "Cobró" : "Cobra"}</th></tr></thead><tbody>${g.cli.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td><td>${vnTxt(f.vn)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b> ${g.mon}</td></tr>`).join("")}</tbody></table></div></td></tr>`;
+        if (ab) cuerpo += `<tr><td colspan="9" style="background:var(--bg-card2);padding:8px 16px"><div class="table-wrap"><table><thead><tr><th>Comitente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>${esCob ? "Cobró" : "Cobra"}</th></tr></thead><tbody>${g.cli.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${calLinkCli(f)}</td><td>${vnTxt(f.vn)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b> ${g.mon}</td></tr>`).join("")}</tbody></table></div></td></tr>`;
       });
     } else {
       lista.slice(0, CAL.mostrar).forEach(f => {
-        cuerpo += mesFila(f) + `<tr class="${f.fecha === hoy ? "hoy" : ""} ${esCob ? "cal-cob" : ""}"><td class="nw">${fmtFecha(f.fecha)}${esCob ? tildado : corte(f.fecha)}</td><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td>
+        cuerpo += mesFila(f) + `<tr class="${f.fecha === hoy ? "hoy" : ""} ${esCob ? "cal-cob" : ""}"><td class="nw">${fmtFecha(f.fecha)}${esCob ? tildado : corte(f.fecha)}</td><td>${calLinkCli(f)}</td>
           <td><b>${esc(f.t)}</b>${f.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(f.nombre)}</td><td>${vnTxt(f.vn)}</td>
           ${split(f)}<td><b>${calNum(f.total)}</b></td><td>${f.mon}</td></tr>`;
       });
@@ -198,6 +198,14 @@ const calCorto = v => (v >= 1e9 ? fmtMoney(v / 1e9, 1) + " B" : v >= 1e6 ? fmtMo
 const calSumasMon = lista => { const s = {}; lista.forEach(f => { s[f.mon] = (s[f.mon] || 0) + f.total; }); return Object.entries(s).sort((a, b) => (a[0] === "USD" ? -1 : 1) - (b[0] === "USD" ? -1 : 1)); };
 const calClasePago = f => (f.cobrado ? "cob" : f.vence ? "ven" : "pend");
 
+// Nombre del cliente como enlace a su cartera (misma salida que "Cartera" en el panel de la ALyC).
+const calLinkCli = f => `<a href="#" class="cal-cli" onclick="calAbrirCartera('${esc(f.cid)}');return false" title="Abrir la cartera de este cliente">${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></a>`;
+function calAbrirCartera(id) {
+  CAL.dia = "";
+  const sel = document.getElementById("comitenteSelect");
+  if (sel) sel.value = id;
+  irAVista("dashboardCliente");
+}
 function calDia(f) { CAL.dia = f; renderCalendario(getClientes()); }
 function calCerrarDia(ev) { if (ev && ev.target !== ev.currentTarget) return; CAL.dia = ""; renderCalendario(getClientes()); }
 function calMesNav(d) { const x = new Date(CAL.y, CAL.m + d, 1); CAL.y = x.getFullYear(); CAL.m = x.getMonth(); CAL.dia = ""; renderCalendario(getClientes()); }
@@ -253,7 +261,7 @@ function calModalDia(filas) {
   const bloques = Object.values(grupos).sort((a, b) => orden[calClasePago(a[0])] - orden[calClasePago(b[0])] || a[0].t.localeCompare(b[0].t)).map(g => {
     const f0 = g[0], clase = calClasePago(f0), tot = g.reduce((a, f) => a + f.total, 0);
     const marca = clase === "ven" ? `<span class="cal-tg ven">VENCE EL PAPEL</span>` : clase === "cob" ? `<span class="cal-tg cob">✓ COBRADO</span>` : `<span class="cal-tg ${f0.amort > 0 && !(f0.interes > 0) ? "am" : "cup"}">${f0.interes > 0 && f0.amort > 0 ? "CUPÓN Y AMORTIZACIÓN" : f0.amort > 0 ? "AMORTIZACIÓN" : "CUPÓN"}</span>`;
-    const filasCli = g.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td><td>${f.vn == null ? "—" : fmtMoney(f.vn, 0)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b></td></tr>`).join("");
+    const filasCli = g.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${calLinkCli(f)}</td><td>${f.vn == null ? "—" : fmtMoney(f.vn, 0)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b></td></tr>`).join("");
     return `<div class="cal-mod-bl"><div class="cal-mod-t"><b>${esc(f0.t)}</b>${f0.on ? `<span class="cal-on">ON</span>` : ""}<span class="muted"> ${esc(f0.nombre)}</span> ${marca}<span class="cal-mod-s">${g.length} ${g.length === 1 ? "cliente" : "clientes"} · ${calSimbolo(f0.mon)}${calNum(tot)}</span></div>
       <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>${clase === "cob" ? "Cobró" : "Cobra"} (${f0.mon})</th></tr></thead><tbody>${filasCli}</tbody></table></div></div>`;
   }).join("");
