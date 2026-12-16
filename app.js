@@ -404,8 +404,71 @@ function setMonedaPosiciones(m) {
   render();
 }
 
+// Moneda en la que se expresa el resumen: la misma que elige el cliente en "Ver como cliente" (ARS / USD MEP / USD CCL).
+function setMonedaResumen(m) {
+  clienteVista.moneda = m;
+  try { sessionStorage.setItem("monedaCli", m); } catch (e) { /* sin storage */ }
+  render();
+}
+
+// Lo invertido y el cash de la cuenta, por moneda: "inv" y "cash" en la moneda original, "invARS" y "cashARS" en pesos para poder convertir.
+function lineasCuenta(cli) {
+  const d = cli.dolares || {}, p = cli.pesos || {};
+  const lineas = [{ nombre: "Pesos", mon: "ARS", inv: p.valor || 0, invARS: p.valor || 0, cash: p.cuentaCorriente || 0, cashARS: p.cuentaCorriente || 0 }];
+  if (d.mep && d.cable) {
+    lineas.push({ nombre: "Dólar MEP", mon: "USD", inv: d.mep.valorUSD || 0, invARS: d.mep.valorARS || 0, cash: d.mep.efectivoUSD || 0, cashARS: d.mep.efectivoARS || 0 });
+    lineas.push({ nombre: "Dólar cable", mon: "USD", inv: d.cable.valorUSD || 0, invARS: d.cable.valorARS || 0, cash: d.cable.efectivoUSD || 0, cashARS: d.cable.efectivoARS || 0 });
+  } else lineas.push({ nombre: "Dólares", mon: "USD", inv: d.valorUSD || 0, invARS: d.valorARS || 0, cash: d.cuentaCorrienteUSD || 0, cashARS: d.cuentaCorrienteARS || 0 });
+  return lineas.filter(l => Math.abs(l.inv) > 0.005 || Math.abs(l.cash) > 0.005);
+}
+
+function resumenCuentaHTML(cli) {
+  const lineas = lineasCuenta(cli);
+  const tasas = tasasCliente(cli), mon = monedaEfectiva(cli);
+  const nombreMon = { ARS: "pesos", MEP: "dólares MEP", CCL: "dólares CCL" }[mon];
+  const botones = [["ARS", "ARS"], ["MEP", "USD MEP"], ["CCL", "USD CCL"]].map(([k, n]) => `<button class="periodo-btn ${mon === k ? "active" : ""}" ${tasas[k] ? "" : "disabled"} onclick="setMonedaResumen('${k}')">${n}</button>`).join("");
+  const invTot = lineas.reduce((a, l) => a + l.invARS, 0), cashTot = lineas.reduce((a, l) => a + l.cashARS, 0), total = invTot + cashTot;
+  const orig = (v, m) => (m === "USD" ? "USD " : "$ ") + fmtMoney(v);
+  const pct = v => (invTot > 0 && v > 0 ? fmtPct(v / invTot * 100) : "—");
+  const filas = lineas.map(l => `
+    <tr>
+      <td><b>${l.nombre}</b></td>
+      <td class="n">${Math.abs(l.inv) > 0.005 ? orig(l.inv, l.mon) : "—"}</td>
+      <td class="n ${l.cash < 0 ? "neg" : ""}">${Math.abs(l.cash) > 0.005 ? orig(l.cash, l.mon) : "—"}</td>
+      <td class="n"><b>${Math.abs(l.inv) > 0.005 ? fmtMon(cli, l.invARS) : "—"}</b></td>
+      <td class="n ${l.cashARS < 0 ? "neg" : ""}"><b>${Math.abs(l.cash) > 0.005 ? fmtMon(cli, l.cashARS) : "—"}</b></td>
+      <td class="n muted">${pct(l.invARS)}</td>
+    </tr>`).join("");
+  return `
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px">
+        <h3 style="margin:0">Cuánto tiene invertido y cuánto en cash</h3>
+        <div class="moneda-toggle" style="margin:0"><span class="muted" style="margin-right:8px">Ver todo en</span>${botones}</div>
+      </div>
+      <div class="stats-row">
+        <div class="stat-card"><span class="stat-label">Invertido (posiciones)</span><span class="stat-value">${fmtMon(cli, invTot)}</span><span class="muted">${total > 0 && invTot > 0 ? fmtPct(invTot / (invTot + Math.max(cashTot, 0)) * 100) + " del patrimonio en posiciones" : ""}</span></div>
+        <div class="stat-card ${cashTot < 0 ? "warn" : ""}"><span class="stat-label">Cash (cuenta corriente)</span><span class="stat-value ${cashTot < 0 ? "neg" : ""}">${fmtMon(cli, cashTot)}</span><span class="muted">${cashTot < 0 ? "saldo negativo: financiación (caución)" : "disponible"}</span></div>
+        <div class="stat-card"><span class="stat-label">Valor de la cuenta</span><span class="stat-value">${fmtMon(cli, total)}</span><span class="muted">invertido + cash, en ${nombreMon}</span></div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Moneda</th><th class="n">Invertido (orig.)</th><th class="n">Cash (orig.)</th><th class="n">Invertido en ${{ ARS: "ARS", MEP: "USD MEP", CCL: "USD CCL" }[mon]}</th><th class="n">Cash en ${{ ARS: "ARS", MEP: "USD MEP", CCL: "USD CCL" }[mon]}</th><th class="n">% de lo invertido</th></tr></thead>
+        <tbody>${filas || `<tr><td colspan="6" class="muted">La cuenta no tiene posiciones ni saldos.</td></tr>`}</tbody>
+        <tfoot><tr><td>Total</td><td></td><td></td><td class="n">${fmtMon(cli, invTot)}</td><td class="n ${cashTot < 0 ? "neg" : ""}">${fmtMon(cli, cashTot)}</td><td></td></tr></tfoot>
+      </table></div>
+      <p class="muted" style="margin-top:8px">Los dólares se pasan a la moneda elegida al tipo de cambio de la cuenta (MEP de Gallo; el CCL se ajusta por la brecha del día). Es la misma moneda que se usa en "Ver como cliente".</p>
+      ${cli.alertas ? `<div class="alerta">${cli.alertas.map(a => `⚠️ ${a}`).join("<br>")}</div>` : ""}
+    </div>`;
+}
+
+let clientePosicionesVisto = null; // al abrir otra cuenta se elige sola la pestaña (pesos o dólares) donde tiene más plata
+
 function renderPosiciones(cli) {
   const el = document.getElementById("view-posiciones");
+  if (clientePosicionesVisto !== cli.id) {
+    clientePosicionesVisto = cli.id;
+    const nP = (cli.detallePesos || []).length, nD = (cli.detalleDolares || []).length;
+    if (nP || nD) monedaPosiciones = nD && (!nP || (cli.dolares.valorARS || 0) > (cli.pesos.valor || 0)) ? "USD" : "ARS";
+  }
   const key = monedaPosiciones === "ARS" ? "detallePesos" : "detalleDolares";
   const simbolo = monedaPosiciones === "ARS" ? "$" : "USD";
   const posiciones = cli[key] || [];
@@ -416,6 +479,9 @@ function renderPosiciones(cli) {
   const totalTotal = totalNoRealizado + totalRealizado;
 
   el.innerHTML = `
+    ${resumenCuentaHTML(cli)}
+
+    <p class="muted" style="margin:14px 0 6px">Posiciones y resultados, según la moneda en la que cotiza cada activo:</p>
     <div class="moneda-toggle">
       <button class="periodo-btn ${monedaPosiciones === "ARS" ? "active" : ""}" onclick="setMonedaPosiciones('ARS')">Pesos</button>
       <button class="periodo-btn ${monedaPosiciones === "USD" ? "active" : ""}" onclick="setMonedaPosiciones('USD')">Dólares</button>
@@ -442,25 +508,6 @@ function renderPosiciones(cli) {
         <span class="stat-label">P&L total</span>
         <span class="stat-value ${totalTotal < 0 ? "neg" : "pos"}">${simbolo} ${fmtMoney(totalTotal)}</span>
       </div>
-    </div>
-
-    <div class="panel">
-      <h3>Resumen del comitente</h3>
-      <div class="row"><span>Portafolio en pesos</span><b>$ ${fmtMoney(cli.pesos.valor)}</b></div>
-      <div class="row ${cli.pesos.cuentaCorriente < 0 ? "neg" : "pos"}">
-        <span>Cuenta corriente pesos</span><b>$ ${fmtMoney(cli.pesos.cuentaCorriente)}</b>
-      </div>
-      ${cli.dolares.mep && cli.dolares.cable ? [["USD MEP", cli.dolares.mep], ["USD Cable", cli.dolares.cable]].map(([nom, d]) => `
-      <div class="row"><span>Portafolio en ${nom}</span><b>USD ${fmtMoney(d.valorUSD)} · $ ${fmtMoney(d.valorARS)}</b></div>
-      <div class="row ${d.efectivoUSD < 0 ? "neg" : "pos"}">
-        <span>Cuenta corriente ${nom}</span><b>USD ${fmtMoney(d.efectivoUSD)} · $ ${fmtMoney(d.efectivoARS)}</b>
-      </div>`).join("") + `<div class="row"><span>T. Cambio MEP / Cable</span><b>${fmtMoney(cli.dolares.mep.tc)} / ${fmtMoney(cli.dolares.cable.tc)}</b></div>` : `
-      <div class="row"><span>Portafolio en dólares</span><b>USD ${fmtMoney(cli.dolares.valorUSD)} · $ ${fmtMoney(cli.dolares.valorARS)}</b></div>
-      <div class="row ${cli.dolares.cuentaCorrienteUSD < 0 ? "neg" : "pos"}">
-        <span>Cuenta corriente dólares</span><b>USD ${fmtMoney(cli.dolares.cuentaCorrienteUSD)} · $ ${fmtMoney(cli.dolares.cuentaCorrienteARS)}</b>
-      </div>
-      <div class="row"><span>T. Cambio</span><b>${fmtMoney(cli.tc)}</b></div>`}
-      ${cli.alertas ? `<div class="alerta">${cli.alertas.map(a => `⚠️ ${a}`).join("<br>")}</div>` : ""}
     </div>
 
     ${(cli.pesos.cuentaCorriente < 0 || cli.dolares.cuentaCorrienteUSD < 0) ? `
@@ -530,19 +577,24 @@ function renderActuales(cli, key, simbolo) {
   const el = document.getElementById("tablaActuales");
   const filas = cli[key] || [];
   if (!filas.length) {
-    el.innerHTML = `<p class="muted">No hay posiciones abiertas.</p>`;
+    const otra = key === "detallePesos" ? "detalleDolares" : "detallePesos", nOtra = (cli[otra] || []).length;
+    el.innerHTML = `<p class="muted">No hay posiciones abiertas en ${key === "detallePesos" ? "pesos" : "dólares"}.${nOtra ? ` La cuenta tiene ${nOtra} en ${otra === "detalleDolares" ? "dólares" : "pesos"}: <button onclick="setMonedaPosiciones('${otra === "detalleDolares" ? "USD" : "ARS"}')">Ver ${otra === "detalleDolares" ? "dólares" : "pesos"}</button>` : ""}</p>`;
     return;
   }
+  const etqMon = { ARS: "ARS", MEP: "USD MEP", CCL: "USD CCL" }[monedaEfectiva(cli)];
+  const enMon = (pos, importe) => fmtMon(cli, importe * (key === "detalleDolares" ? (pos.tcPos || cli.tc || 0) : 1));
+  let totalARSMon = 0;
   let totalImporte = 0, totalResultados = 0;
   const filaHtml = (pos, i) => {
     const { importe, resultados } = calcPosicion(pos);
-    totalImporte += importe; totalResultados += resultados;
+    totalImporte += importe; totalResultados += resultados; totalARSMon += importe * (key === "detalleDolares" ? (pos.tcPos || cli.tc || 0) : 1);
     const esBono = pos.factorUnidad !== undefined ? pos.factorUnidad === 0.01 : BONOS.includes(pos.t);
     const tipo = esBono ? "Bono/Letra" : "Acción/CEDEAR";
     return `
       <tr>
         <td>${tickerMoneda(pos, key === "detalleDolares" ? "USD" : "ARS")}<br><span class="muted" style="font-size:11px">${pos.n}</span></td>
         <td>${simbolo} ${fmtMoney(importe)}</td>
+        <td><b>${enMon(pos, importe)}</b></td>
         <td>${esAdmin() ? `<input type="number" value="${pos.c}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'c',this.value)">` : fmtMoney(pos.c, 0)}</td>
         <td>${esAdmin() ? `<input type="number" value="${pos.p}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'p',this.value)">` : fmtMoney(pos.p)}</td>
         <td>${esAdmin() ? `<input type="number" value="${pos.co}" step="any" onchange="editarPosicion('${cli.id}','${key}',${i},'co',this.value)">` : fmtMoney(pos.co) + (pos.co > 0 && !pos.costoDeCompras ? ` <span class="muted" title="Costo informado por Gallo: el historial no tiene compras que coincidan con esta tenencia.">*</span>` : "")}</td>
@@ -563,18 +615,18 @@ function renderActuales(cli, key, simbolo) {
     const sub = idx.reduce((a, i) => { const c = calcPosicion(filas[i]); return { v: a.v + c.importe, r: a.r + c.resultados }; }, { v: 0, r: 0 });
     const cuerpo = idx.map(i => filaHtml(filas[i], i)).join("");
     if (grupos.length === 1 || (grupos.every(g => filas.some(g[1])) === false)) return cuerpo;
-    return `<tr class="tn-grupo"><td colspan="10">${nombre} · ${idx.length} ${idx.length === 1 ? "posición" : "posiciones"}</td></tr>${cuerpo}
-      <tr class="tn-sub"><td>Subtotal ${nombre}</td><td>${simbolo} ${fmtMoney(sub.v)}</td><td></td><td></td><td></td><td class="${sub.r < 0 ? "neg" : "pos"}">${simbolo} ${fmtMoney(sub.r)}</td><td></td><td></td><td></td><td></td></tr>`;
+    return `<tr class="tn-grupo"><td colspan="11">${nombre} · ${idx.length} ${idx.length === 1 ? "posición" : "posiciones"}</td></tr>${cuerpo}
+      <tr class="tn-sub"><td>Subtotal ${nombre}</td><td>${simbolo} ${fmtMoney(sub.v)}</td><td>${fmtMon(cli, idx.reduce((a, i) => a + calcPosicion(filas[i]).importe * (key === "detalleDolares" ? (filas[i].tcPos || cli.tc || 0) : 1), 0))}</td><td></td><td></td><td></td><td class="${sub.r < 0 ? "neg" : "pos"}">${simbolo} ${fmtMoney(sub.r)}</td><td></td><td></td><td></td><td></td></tr>`;
   }).join("");
   el.innerHTML = `
     <table>
       <thead>
-        <tr><th>Activo</th><th>Valor</th><th>Cantidad</th><th>Precio</th><th>Costo Prom.</th>
+        <tr><th>Activo</th><th>Valor</th><th>Valor en ${etqMon}</th><th>Cantidad</th><th>Precio</th><th>Costo Prom.</th>
         <th>P&L No Realiz.</th><th>P&L Realiz.</th><th>Tipo</th><th>Broker</th><th></th></tr>
       </thead>
       <tbody>${filasHtml}</tbody>
       <tfoot>
-        <tr><td>Subtotal</td><td>${simbolo} ${fmtMoney(totalImporte)}</td><td></td><td></td><td></td>
+        <tr><td>Subtotal</td><td>${simbolo} ${fmtMoney(totalImporte)}</td><td><b>${fmtMon(cli, totalARSMon)}</b></td><td></td><td></td><td></td>
         <td class="${totalResultados < 0 ? "neg" : "pos"}">${simbolo} ${fmtMoney(totalResultados)}</td><td></td><td></td><td></td><td></td></tr>
       </tfoot>
     </table>
