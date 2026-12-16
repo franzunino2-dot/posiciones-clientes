@@ -38,7 +38,7 @@ function fmtAlyc(v) {
 
 // Filtros de la lista de comitentes del panel: texto (cliente, número, productor o TICKER: muestra quién lo tiene y cuánto), solo con
 // financiación (cuenta corriente en negativo) y un productor puntual. Los tres se combinan.
-const ALYC = { q: "", fin: false, prod: "", clientes: [] };
+const ALYC = { q: "", fin: false, prod: "", clientes: [], productores: [], cash: { mon: "ARS", prod: "", todos: false } };
 const alycFinanciada = c => (c.pesos.cuentaCorriente || 0) < 0 || (c.dolares.cuentaCorrienteUSD || 0) < 0;
 const alycNumero = (n, d = 0) => fmtMoney(n, d);
 
@@ -153,6 +153,57 @@ async function cargarHistorialEstado() {
   } catch (e) { /* sin estado */ }
 }
 
+// ---------- Quién tiene cash ----------
+// Cash = saldo de la cuenta corriente a favor, en cada una de las tres monedas de la cuenta: pesos, dólar MEP y dólar cable.
+const ALYC_CASH_MON = [["ARS", "Pesos", "$ "], ["MEP", "USD MEP", "USD "], ["CABLE", "USD cable", "USD "]];
+
+// { nativo, ars } del cash de la cuenta en esa moneda: "nativo" en la moneda original y "ars" su equivalente en pesos.
+function alycCashDe(c, mon) {
+  const d = c.dolares || {};
+  if (mon === "ARS") { const v = (c.pesos && c.pesos.cuentaCorriente) || 0; return { nativo: v, ars: v }; }
+  if (mon === "MEP") { const m = d.mep; const v = m ? (m.efectivoUSD || 0) : (d.cuentaCorrienteUSD || 0); return { nativo: v, ars: m ? (m.efectivoARS || v * (m.tc || c.tc || 0)) : (d.cuentaCorrienteARS || v * (c.tc || 0)) }; }
+  const k = d.cable; const v = k ? (k.efectivoUSD || 0) : 0;
+  return { nativo: v, ars: k ? (k.efectivoARS || v * (k.tc || c.tc || 0)) : 0 };
+}
+
+function alycCashSet(k, v) { ALYC.cash[k] = v; if (k !== "todos") ALYC.cash.todos = false; alycPintarCash(); }
+
+function alycPintarCash() {
+  const el = document.getElementById("alycCash");
+  if (!el) return;
+  const C = ALYC.cash, info = ALYC_CASH_MON.find(x => x[0] === C.mon), simbolo = info[2];
+  const base = ALYC.clientes.filter(c => !C.prod || String(c.managerId || "") === C.prod);
+  const filas = base.map(c => ({ c, ...alycCashDe(c, C.mon) })).filter(x => x.nativo > 0.005).sort((a, b) => b.nativo - a.nativo);
+  const total = filas.reduce((a, x) => a + x.nativo, 0);
+  const nNeg = base.filter(c => alycCashDe(c, C.mon).nativo < -0.005).length;
+  const botones = ALYC_CASH_MON.map(([k, nombre]) => {
+    const n = base.filter(c => alycCashDe(c, k).nativo > 0.005).length;
+    return `<button class="periodo-btn ${C.mon === k ? "active" : ""}" onclick="alycCashSet('mon','${k}')">${nombre} <span class="muted">(${n})</span></button>`;
+  }).join("");
+  const opts = ALYC.productores.map(p => `<option value="${esc(p.cod)}" ${C.prod === p.cod ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
+  const visibles = C.todos ? filas : filas.slice(0, 25);
+  const cuerpo = visibles.map((x, i) => `<tr>
+      <td class="muted">${i + 1}</td>
+      <td><a href="#" class="cal-cli" onclick="verComitenteAlyc('${esc(x.c.id)}');return false" title="Abrir la cartera de este cliente">${esc(x.c.id)} · ${esc(titulo(x.c.nombre))}</a></td>
+      <td class="muted">${esc(x.c.productor || "")}</td>
+      <td class="n"><b>${simbolo}${alycNumero(x.nativo, C.mon === "ARS" ? 0 : 2)}</b></td>
+      <td class="n muted">${total ? fmtPct(x.nativo / total * 100) : "—"}</td>
+      <td class="n">${C.mon === "ARS" && monedaAlyc === "ARS" ? "" : fmtAlyc(valorAlyc(x.c, x.ars))}</td>
+      <td class="n muted">${fmtAlyc(valorAlyc(x.c, x.c.totalPortfolio || 0))}</td>
+    </tr>`).join("");
+  el.innerHTML = `
+    <div class="mk-pills" style="margin:0 0 10px;align-items:center">
+      <div class="moneda-toggle" style="margin:0">${botones}</div>
+      <select onchange="alycCashSet('prod', this.value)" style="margin-left:8px"><option value="">Todos los productores</option>${opts}</select>
+    </div>
+    <p style="margin:0 0 10px;font-size:13px"><b>${filas.length}</b> ${filas.length === 1 ? "comitente tiene" : "comitentes tienen"} cash en <b>${info[1]}</b> · total <b>${simbolo}${alycNumero(total, C.mon === "ARS" ? 0 : 2)}</b>${nNeg ? ` <span class="muted">· ${nNeg} ${nNeg === 1 ? "tiene" : "tienen"} saldo negativo en esa moneda (no se listan)</span>` : ""}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>Comitente</th><th>Productor</th><th class="n">Cash en ${info[1]}</th><th class="n">% del cash</th><th class="n">${C.mon === "ARS" && monedaAlyc === "ARS" ? "" : "Equivale a (" + { ARS: "ARS", MEP: "USD MEP", CCL: "USD CCL" }[monedaAlyc] + ")"}</th><th class="n">Valor portafolio</th></tr></thead>
+      <tbody>${cuerpo || `<tr><td colspan="7" class="muted">Nadie tiene cash en ${info[1]}${C.prod ? " con ese productor" : ""}.</td></tr>`}</tbody>
+    </table></div>
+    ${filas.length > 25 ? `<p class="muted" style="margin:8px 0 0;font-size:12px">${C.todos ? "Se muestran todos." : "Se muestran los 25 con más cash."} <a href="#" class="cal-cli" onclick="alycCashSet('todos', ${!C.todos});return false">${C.todos ? "Ver solo los 25 primeros" : "Ver los " + filas.length}</a></p>` : ""}`;
+}
+
 function renderAlyc(clientes) {
   cargarProductoresAlyc();
   setTimeout(cargarHistorialEstado, 0);
@@ -171,6 +222,7 @@ function renderAlyc(clientes) {
   const filasProd = productores.map(p => `
     <tr class="clic" data-prod="${esc(p.cod)}" onclick="alycFiltrarProd('${esc(p.cod)}')" title="Ver sus comitentes"><td><b>${esc(p.nombre)}</b></td><td>${p.n}</td><td>${fmtAlyc(p.aum)}</td><td>${total ? fmtPct(p.aum / total * 100) : "-"}</td><td>${accesoProductor(p.cod)}</td></tr>`).join("");
   ALYC.clientes = clientes;
+  ALYC.productores = productores;
 
   const botones = [["ARS", "ARS"], ["MEP", "USD MEP"], ["CCL", "USD CCL"]].map(([k, n]) => `<button class="periodo-btn ${monedaAlyc === k ? "active" : ""}" onclick="setMonedaAlyc('${k}')">${n}</button>`).join("");
 
@@ -186,6 +238,11 @@ function renderAlyc(clientes) {
       <div class="stat-card"><span class="stat-label">AUM total</span><span class="stat-value">${fmtAlyc(total)}</span><span class="stat-sub">Valor de portafolio, neto de financiación</span></div>
       <div class="stat-card clic ${conFinanciacion ? "warn" : ""}" id="alycCardFin" onclick="alycFiltrarFin()" title="Ver las cuentas con financiación"><span class="stat-label">Con financiación</span><span class="stat-value">${conFinanciacion}</span><span class="stat-sub">Saldo de cuenta corriente negativo · tocá para ver</span></div>
     </div>
+    <div class="panel" id="alycCashPanel">
+      <h3>Quién tiene cash</h3>
+      <p class="muted" style="margin:0 0 10px;font-size:12px">Saldo a favor en la cuenta corriente, de mayor a menor. Elegí la moneda: pesos, dólar MEP o dólar cable.</p>
+      <div id="alycCash"></div>
+    </div>
     <div class="two-col">
       <div class="panel" style="flex:1">
         <h3>Productores</h3>
@@ -198,4 +255,5 @@ function renderAlyc(clientes) {
       </div>
     </div>`;
   alycPintarLista();
+  alycPintarCash();
 }
