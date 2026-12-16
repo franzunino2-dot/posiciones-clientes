@@ -3,7 +3,7 @@
 // El cronograma por 100 VN sale de /api/pagos (cliente.js: cargarPagosCliente, pagosCliente). Lo ya cobrado sale de /api/cobros
 // (cliente.js: cargarCobros): lo que Gallo acreditó de verdad, que queda en el calendario después de la fecha de pago.
 
-const CAL = { cliente: "", productor: "", vista: "venc", abierto: "", tipo: "Todos", estado: "todos", horizonte: "12", q: "", mon: "USD", mostrar: 150 };
+const CAL = { cliente: "", productor: "", vista: "venc", abierto: "", tipo: "Todos", estado: "todos", horizonte: "12", q: "", mon: "USD", mostrar: 150, modo: "mes", y: 0, m: 0, dia: "" };
 const CAL_HORIZONTES = [["3", "3 meses"], ["6", "6 meses"], ["12", "12 meses"], ["0", "Todo"]];
 const CAL_ESTADOS = [["todos", "Todos"], ["pend", "Por cobrar"], ["cob", "Cobrados"]];
 const CAL_CERO = { interes: 0, amort: 0, total: 0 };
@@ -17,16 +17,18 @@ function calEsON(t) {
 
 // Una fila por pago (cupón y amortización juntos) y comitente, en la moneda original del bono. Las por cobrar vienen del cronograma
 // (montos teóricos sobre el VN de hoy); las cobradas, de lo que Gallo acreditó (renta y amortización juntas, sin VN ni desglose).
-function calFilas(clientes) {
+function calFilas(clientes, opc = {}) {
   const lista = (CAL.cliente ? clientes.filter(c => c.id === CAL.cliente) : clientes).filter(c => !CAL.productor || String(c.managerId || "") === CAL.productor);
   const hoy = todayStr();
   let hasta = null, desde = null;
-  if (+CAL.horizonte) {
+  if (+CAL.horizonte && !opc.sinHorizonte) {
     const d = new Date(hoy + "T12:00:00"); d.setMonth(d.getMonth() + +CAL.horizonte); hasta = d.toISOString().slice(0, 10);
     const a = new Date(hoy + "T12:00:00"); a.setMonth(a.getMonth() - +CAL.horizonte); desde = a.toISOString().slice(0, 10);
   }
   const q = CAL.q.trim().toLowerCase();
   const verPend = CAL.estado !== "cob", verCob = CAL.estado !== "pend";
+  const ultimoPago = {}; // ticker -> fecha del último pago del cronograma
+  const venceEl = (t, fecha, amort) => { if (!(amort > 0)) return false; if (!(t in ultimoPago)) { const fl = flujosDe(t); const f = fl ? fl.filter(x => x.cupon > 0 || x.amort > 0).map(x => x.fecha).sort() : []; ultimoPago[t] = f.length ? f[f.length - 1] : null; } return ultimoPago[t] === fecha; };
   const filas = [];
   lista.forEach(c => {
     const reales = (COBROS || []).filter(x => x.id === c.id && x.f <= hoy);
@@ -38,7 +40,7 @@ function calFilas(clientes) {
       if (hasta && p.fecha > hasta) return;
       const nombre = titulo(p.n || "");
       if (q && !(`${p.t} ${nombre} ${c.id} ${c.nombre}`.toLowerCase().includes(q))) return;
-      filas.push({ fecha: p.fecha, cid: c.id, cnombre: titulo(c.nombre || ""), t: p.t, nombre, on, vn: p.vn, mon: p.mon, interes: p.cuponOrig, amort: p.amortOrig, total: p.cuponOrig + p.amortOrig, cobrado: false });
+      filas.push({ fecha: p.fecha, cid: c.id, cnombre: titulo(c.nombre || ""), t: p.t, nombre, on, vn: p.vn, mon: p.mon, interes: p.cuponOrig, amort: p.amortOrig, total: p.cuponOrig + p.amortOrig, cobrado: false, vence: venceEl(p.t, p.fecha, p.amortOrig) });
     });
     if (verCob) reales.forEach(x => {
       const on = calEsON(x.t);
@@ -75,7 +77,7 @@ function renderCalendario(clientes) {
   if (PAGOS_ESTADO === "error") { el.innerHTML = cab + `<p class="mk-vacio">No se pudo cargar el cronograma de pagos. Probá de nuevo más tarde.</p>`; return; }
 
   const conPosicion = clientes.filter(c => (c.detallePesos || []).length || (c.detalleDolares || []).length);
-  const filas = calFilas(clientes);
+  const filas = calFilas(clientes, { sinHorizonte: CAL.modo === "mes" });
   const pend = filas.filter(f => !f.cobrado), cob = filas.filter(f => f.cobrado).sort((a, b) => b.fecha.localeCompare(a.fecha) || a.t.localeCompare(b.t) || a.cid.localeCompare(b.cid));
   const mons = calMonedas(filas);
   if (mons.length && !mons.includes(CAL.mon)) CAL.mon = mons[0];
@@ -154,18 +156,20 @@ function renderCalendario(clientes) {
     <div class="mk-pills">
       ${productoresCal.length > 1 ? `<select onchange="calSet('productor', this.value)"><option value="">Todos los productores</option>${productoresCal.map(p => `<option value="${esc(p.cod)}" ${CAL.productor === p.cod ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select>` : ""}
       <select onchange="calSet('cliente', this.value)"><option value="">${sesion && sesion.rol === "alyc" ? "Todos los comitentes" : "Todos mis clientes"}</option>${opts}</select>
-      <button class="${CAL.vista === "venc" ? "on" : ""}" onclick="calSet('vista','venc')" title="Una fila por vencimiento, con cuántos cobran">Por vencimiento</button>
-      <button class="${CAL.vista === "pago" ? "on" : ""}" onclick="calSet('vista','pago')" title="Una fila por comitente y pago">Por comitente</button>
+      <button class="${CAL.modo === "mes" ? "on" : ""}" onclick="calSet('modo','mes')" title="Calendario del mes: qué clientes cobran y a quiénes se les vence un papel">Mes</button>
+      <button class="${CAL.modo === "lista" ? "on" : ""}" onclick="calSet('modo','lista')" title="Lista de pagos con totales y gráfico">Lista</button>
+      ${CAL.modo === "mes" ? "" : `<button class="${CAL.vista === "venc" ? "on" : ""}" onclick="calSet('vista','venc')" title="Una fila por vencimiento, con cuántos cobran">Por vencimiento</button>
+      <button class="${CAL.vista === "pago" ? "on" : ""}" onclick="calSet('vista','pago')" title="Una fila por comitente y pago">Por comitente</button>`}
       <button class="${CAL.tipo === "Todos" ? "on" : ""}" onclick="calSet('tipo','Todos')">ONs y bonos</button>
       <button class="${CAL.tipo === "ON" ? "on" : ""}" onclick="calSet('tipo','ON')">Solo ONs</button>
       <span class="muted" style="margin-left:8px">Mostrar</span>
       ${CAL_ESTADOS.map(([v, n]) => `<button class="${CAL.estado === v ? "on" : ""}" onclick="calSet('estado','${v}')">${n}</button>`).join("")}
-      <span class="muted" style="margin-left:8px" title="Los meses valen hacia adelante para lo que falta cobrar y hacia atrás para lo ya cobrado">${CAL.estado === "pend" ? "Hasta" : "Período"}</span>
-      ${CAL_HORIZONTES.map(([v, n]) => `<button class="${CAL.horizonte === v ? "on" : ""}" onclick="calSet('horizonte','${v}')">${n}</button>`).join("")}
+      ${CAL.modo === "mes" ? "" : `      <span class="muted" style="margin-left:8px" title="Los meses valen hacia adelante para lo que falta cobrar y hacia atrás para lo ya cobrado">${CAL.estado === "pend" ? "Hasta" : "Período"}</span>
+      ${CAL_HORIZONTES.map(([v, n]) => `<button class="${CAL.horizonte === v ? "on" : ""}" onclick="calSet('horizonte','${v}')">${n}</button>`).join("")}`}
       <input type="search" id="calQ" placeholder="Ticker o comitente…" value="${esc(CAL.q)}" oninput="calBuscar(this.value)" style="margin-left:auto">
     </div>
     ${avisoCobros}
-    ${filas.length ? `<div class="cal-tiles">${tiles}</div>
+    ${CAL.modo === "mes" ? calMesHTML(filas) : filas.length ? `<div class="cal-tiles">${tiles}</div>
     <section class="mk-card"><h3>PAGOS POR MES${mons.length > 1 ? "" : " · " + CAL.mon}</h3>
       ${mons.length > 1 ? `<div class="mk-pills">${mons.map(m => `<button class="${CAL.mon === m ? "on" : ""}" onclick="calSet('mon','${m}')">${m}</button>`).join("")}</div>` : ""}
       ${barras}</section>
@@ -186,6 +190,79 @@ function calMas() { CAL.mostrar += 300; renderCalendario(getClientes()); }
 function calAbrir(k) { CAL.abierto = CAL.abierto === k ? "" : k; renderCalendario(getClientes()); }
 let calTimer = null;
 function calBuscar(v) { CAL.q = v; CAL.mostrar = 150; clearTimeout(calTimer); calTimer = setTimeout(() => renderCalendario(getClientes()), 250); }
+
+// ---------- Vista mensual: qué clientes cobran cupón o amortización, y a quiénes se les vence un papel ----------
+// Cada fila de calFilas es un pago de un comitente. "vence" = es el último pago del cronograma del papel (el papel se cancela).
+
+const calCorto = v => (v >= 1e9 ? fmtMoney(v / 1e9, 1) + " B" : v >= 1e6 ? fmtMoney(v / 1e6, 1) + " M" : v >= 1e3 ? fmtMoney(v / 1e3, 0) + " k" : fmtMoney(v, 0));
+const calSumasMon = lista => { const s = {}; lista.forEach(f => { s[f.mon] = (s[f.mon] || 0) + f.total; }); return Object.entries(s).sort((a, b) => (a[0] === "USD" ? -1 : 1) - (b[0] === "USD" ? -1 : 1)); };
+const calClasePago = f => (f.cobrado ? "cob" : f.vence ? "ven" : "pend");
+
+function calDia(f) { CAL.dia = f; renderCalendario(getClientes()); }
+function calCerrarDia(ev) { if (ev && ev.target !== ev.currentTarget) return; CAL.dia = ""; renderCalendario(getClientes()); }
+function calMesNav(d) { const x = new Date(CAL.y, CAL.m + d, 1); CAL.y = x.getFullYear(); CAL.m = x.getMonth(); CAL.dia = ""; renderCalendario(getClientes()); }
+function calHoyMes() { const x = new Date(); CAL.y = x.getFullYear(); CAL.m = x.getMonth(); CAL.dia = ""; renderCalendario(getClientes()); }
+
+function calMesHTML(filas) {
+  const hoy = todayStr();
+  if (!CAL.y) { const d = new Date(); CAL.y = d.getFullYear(); CAL.m = d.getMonth(); }
+  const { y, m } = CAL;
+  const pre = `${y}-${String(m + 1).padStart(2, "0")}`;
+  const delMes = filas.filter(f => f.fecha.startsWith(pre));
+  const porDia = {};
+  delMes.forEach(f => (porDia[+f.fecha.slice(8)] = porDia[+f.fecha.slice(8)] || []).push(f));
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7, dias = new Date(y, m + 1, 0).getDate();
+
+  let celdas = "";
+  for (let i = 0; i < offset; i++) celdas += `<div class="cal-d vacio"></div>`;
+  for (let d = 1; d <= dias; d++) {
+    const lista = porDia[d] || [], fecha = `${pre}-${String(d).padStart(2, "0")}`;
+    const pend = lista.filter(f => !f.cobrado && !f.vence);
+    const nCup = pend.filter(f => f.interes > 0).length, nAm = pend.filter(f => f.amort > 0).length;
+    const nVen = lista.filter(f => f.vence && !f.cobrado).length, nCob = lista.filter(f => f.cobrado).length;
+    const tags = (nCup ? `<span class="cal-tg cup" title="Clientes que cobran cupón">cup ${nCup}</span>` : "") + (nAm ? `<span class="cal-tg am" title="Clientes que cobran amortización">am ${nAm}</span>` : "")
+      + (nVen ? `<span class="cal-tg ven" title="Clientes a los que se les vence el papel">vence ${nVen}</span>` : "") + (nCob ? `<span class="cal-tg cob" title="Clientes que ya cobraron">✓ ${nCob}</span>` : "");
+    const sumas = calSumasMon(lista).map(([mon, v]) => `${calSimbolo(mon)}${calCorto(v)}`).join(" · ");
+    celdas += `<div class="cal-d ${fecha === hoy ? "hoy" : ""} ${lista.length ? "con" : ""} ${lista.length && lista.every(f => f.cobrado) ? "pasado" : ""}" ${lista.length ? `onclick="calDia('${fecha}')" role="button" tabindex="0"` : ""}>
+      <span class="n">${d}</span>${tags ? `<div class="cal-tgs">${tags}</div>` : ""}${lista.length ? `<span class="cal-dcli">${new Set(lista.map(f => f.cid)).size} cli.</span><span class="cal-dtot">${sumas}</span>` : ""}</div>`;
+  }
+
+  const nCli = new Set(delMes.map(f => f.cid)).size, nVenc = delMes.filter(f => f.vence && !f.cobrado).length;
+  const resumen = delMes.length ? `${nCli} ${nCli === 1 ? "cliente" : "clientes"} · ${delMes.length} pagos${nVenc ? ` · <b class="cal-ven-t">${nVenc} ${nVenc === 1 ? "vencimiento" : "vencimientos"}</b>` : ""} · ${calSumasMon(delMes.filter(f => !f.cobrado)).map(([mon, v]) => `${calSimbolo(mon)}${calCorto(v)} por cobrar`).join(" · ") || "todo cobrado"}` : "Sin pagos este mes con estos filtros";
+
+  return `
+    <section class="mk-card">
+      <div class="cal-mes-cab">
+        <div><h3 style="margin:0">${MESES[m].toUpperCase()} ${y}</h3><span class="muted" style="font-size:12px">${resumen}</span></div>
+        <div class="mk-pills" style="margin:0"><button onclick="calMesNav(-1)" aria-label="Mes anterior">‹</button><button onclick="calHoyMes()">Hoy</button><button onclick="calMesNav(1)" aria-label="Mes siguiente">›</button></div>
+      </div>
+      <div class="cal-ley" style="margin:0 0 10px"><span><i style="background:var(--accent)"></i>Cupón</span><span><i style="background:var(--green)"></i>Amortización</span><span><i style="background:#f59e0b"></i>Vence el papel</span><span><i style="background:#94a3b8"></i>Ya cobrado</span></div>
+      <div class="cal-dow">${["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map(d => `<span>${d}</span>`).join("")}</div>
+      <div class="cal-gridm">${celdas}</div>
+      <p class="mk-nota">Tocá un día para ver qué clientes cobran y a quiénes se les vence cada papel. "Vence" es el último pago del cronograma: el papel se cancela. Montos en la moneda de cada instrumento.</p>
+    </section>
+    ${CAL.dia ? calModalDia(filas) : ""}`;
+}
+
+function calModalDia(filas) {
+  const del = filas.filter(f => f.fecha === CAL.dia);
+  if (!del.length) return "";
+  const grupos = {};
+  del.forEach(f => (grupos[f.t + "|" + f.mon + "|" + calClasePago(f)] = grupos[f.t + "|" + f.mon + "|" + calClasePago(f)] || []).push(f));
+  const orden = { ven: 0, pend: 1, cob: 2 };
+  const bloques = Object.values(grupos).sort((a, b) => orden[calClasePago(a[0])] - orden[calClasePago(b[0])] || a[0].t.localeCompare(b[0].t)).map(g => {
+    const f0 = g[0], clase = calClasePago(f0), tot = g.reduce((a, f) => a + f.total, 0);
+    const marca = clase === "ven" ? `<span class="cal-tg ven">VENCE EL PAPEL</span>` : clase === "cob" ? `<span class="cal-tg cob">✓ COBRADO</span>` : `<span class="cal-tg ${f0.amort > 0 && !(f0.interes > 0) ? "am" : "cup"}">${f0.interes > 0 && f0.amort > 0 ? "CUPÓN Y AMORTIZACIÓN" : f0.amort > 0 ? "AMORTIZACIÓN" : "CUPÓN"}</span>`;
+    const filasCli = g.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></td><td>${f.vn == null ? "—" : fmtMoney(f.vn, 0)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b></td></tr>`).join("");
+    return `<div class="cal-mod-bl"><div class="cal-mod-t"><b>${esc(f0.t)}</b>${f0.on ? `<span class="cal-on">ON</span>` : ""}<span class="muted"> ${esc(f0.nombre)}</span> ${marca}<span class="cal-mod-s">${g.length} ${g.length === 1 ? "cliente" : "clientes"} · ${calSimbolo(f0.mon)}${calNum(tot)}</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>${clase === "cob" ? "Cobró" : "Cobra"} (${f0.mon})</th></tr></thead><tbody>${filasCli}</tbody></table></div></div>`;
+  }).join("");
+  return `<div class="cal-modal-bg" onclick="calCerrarDia(event)"><div class="cal-modal">
+    <button class="cal-x" onclick="calCerrarDia()" aria-label="Cerrar">×</button>
+    <h3>${fechaLarga(CAL.dia)}</h3>
+    <p class="muted" style="margin:0 0 12px;font-size:12px">${new Set(del.map(f => f.cid)).size} clientes · ${del.length} pagos · cobra quien tiene el papel liquidado al cierre del ${fmtFecha(fechaCorte(CAL.dia))}</p>
+    ${bloques}</div></div>`;
+}
 
 // ---------- Descargas ----------
 
