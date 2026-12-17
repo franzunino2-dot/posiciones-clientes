@@ -689,6 +689,23 @@ app.post('/api/ganancias/:id', requireAuth, async (req, res) => {
 const PAGOS_CACHE = path.join(__dirname, 'pagos-cache.json');
 const ONS_FLUJOS_FILE = path.join(__dirname, '..', 'rentafija', 'ons_flujos.json');
 let pagosMem = { val: null, exp: 0 };
+
+// El feed de bonistas solo trae lo que viene: un pago desaparece apenas vence. Para que los calendarios sigan mostrando lo que venció hace poco
+// (todavía sin acreditar en Gallo) se guarda cada flujo visto en pagos-historial.json. La primera vez se arranca con las copias que ya había
+// (pagos.json y pagos-cache.json). Va en un campo aparte ("pasados"): el cronograma que usa el resultado por período no cambia.
+const PAGOS_HISTORIAL = path.join(__dirname, 'pagos-historial.json');
+function pasadosDePagos(actual) {
+  let h = null;
+  try { h = JSON.parse(fs.readFileSync(PAGOS_HISTORIAL, 'utf8')); } catch (e) { /* primera vez */ }
+  const primera = !h; h = h || {};
+  const sumar = b => Object.entries(b || {}).forEach(([sym, arr]) => arr.forEach(fl => { (h[sym] = h[sym] || {})[fl[0]] = fl; }));
+  if (primera) ['pagos.json', 'pagos-cache.json'].forEach(f => { try { sumar(JSON.parse(fs.readFileSync(path.join(__dirname, f), 'utf8')).bonistas); } catch (e) { /* sin copia */ } });
+  sumar(actual);
+  try { fs.writeFileSync(PAGOS_HISTORIAL, JSON.stringify(h)); } catch (e) { /* ignorar */ }
+  const hoy = new Date().toISOString().slice(0, 10), desde = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10), salida = {};
+  Object.entries(h).forEach(([sym, m]) => { const arr = Object.values(m).filter(fl => fl[0] < hoy && fl[0] >= desde).sort((a, b) => a[0].localeCompare(b[0])); if (arr.length) salida[sym] = arr; });
+  return salida;
+}
 async function cargarPagos() {
   if (pagosMem.val && Date.now() < pagosMem.exp) return pagosMem.val;
   let bonistas = null;
@@ -709,6 +726,7 @@ async function cargarPagos() {
   let val = { bonistas, ons, generado: new Date().toISOString() };
   if (val.bonistas) { try { fs.writeFileSync(PAGOS_CACHE, JSON.stringify(val)); } catch (e) { /* ignorar */ } }
   else { try { val = JSON.parse(fs.readFileSync(PAGOS_CACHE, 'utf8')); if (ons) val.ons = ons; } catch (e) { /* sin copia */ } }
+  val.pasados = pasadosDePagos(val.bonistas);
   pagosMem = { val, exp: Date.now() + 3600000 };
   return val;
 }

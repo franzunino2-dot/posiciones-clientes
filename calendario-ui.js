@@ -42,6 +42,15 @@ function calFilas(clientes, opc = {}) {
       if (q && !(`${p.t} ${nombre} ${c.id} ${c.nombre}`.toLowerCase().includes(q))) return;
       filas.push({ fecha: p.fecha, cid: c.id, cnombre: titulo(c.nombre || ""), t: p.t, nombre, on, vn: p.vn, mon: p.mon, interes: p.cuponOrig, amort: p.amortOrig, total: p.cuponOrig + p.amortOrig, cobrado: false, vence: venceEl(p.t, p.fecha, p.amortOrig) });
     });
+    // vencieron y todavía no figura el cobro: se muestran como "pagó, a confirmar" (cuentan como cobrado, con el monto teórico)
+    if (verCob) pagosPorConfirmar(c, reales).forEach(p => {
+      const on = calEsON(p.t);
+      if (CAL.tipo === "ON" && !on) return;
+      if (desde && p.fecha < desde) return;
+      const nombre = titulo(p.n || "");
+      if (q && !(`${p.t} ${nombre} ${c.id} ${c.nombre}`.toLowerCase().includes(q))) return;
+      filas.push({ fecha: p.fecha, cid: c.id, cnombre: titulo(c.nombre || ""), t: p.t, nombre, on, vn: p.vn, mon: p.mon, interes: p.cuponOrig, amort: p.amortOrig, total: p.cuponOrig + p.amortOrig, cobrado: true, confirmar: true, vence: venceEl(p.t, p.fecha, p.amortOrig) });
+    });
     if (verCob) reales.forEach(x => {
       const on = calEsON(x.t);
       if (CAL.tipo === "ON" && !on) return;
@@ -110,26 +119,26 @@ function renderCalendario(clientes) {
   // Detalle agrupado por mes. Dos vistas: "venc" = una fila por vencimiento (fecha e instrumento) con cuántos comitentes cobran y el total, que
   // se abre para ver quiénes son; "pago" = una fila por comitente y pago. Primero lo que falta cobrar y después lo ya cobrado (lo más reciente arriba).
   const corte = f => `<small class="muted" style="display:block" title="Cobra quien tiene el papel liquidado al cierre de este día (hábil anterior al pago)">corte ${fmtFecha(fechaCorte(f))}</small>`;
-  const tildado = `<small class="cal-cobrado" style="display:block">✓ cobrado</small>`;
+  const tildado = f => (f.confirmar ? `<small class="cal-cobrado" style="display:block" title="Venció y todavía no figura acreditado en Gallo">✓? pagó · a confirmar</small>` : `<small class="cal-cobrado" style="display:block">✓ cobrado</small>`);
   const cuerpoDe = (lista, esCob) => {
     let cuerpo = "", mesAct = "", n = lista.length;
     const mesFila = f => { const k = f.fecha.slice(0, 7); if (k === mesAct) return ""; mesAct = k; return `<tr class="cal-mes"><td colspan="9">${MESES[+k.slice(5) - 1].toUpperCase()} ${k.slice(0, 4)}</td></tr>`; };
     const vnTxt = v => (v == null ? "—" : fmtMoney(v, 0));
-    const split = f => (esCob ? `<td>—</td><td>—</td>` : `<td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td>`);
+    const split = f => (esCob && !f.confirmar ? `<td>—</td><td>—</td>` : `<td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td>`);
     if (CAL.vista === "venc") {
       const grupos = [], idx = {};
       lista.forEach(f => { const k = (esCob ? "c|" : "p|") + f.fecha + "|" + f.t + "|" + f.mon; let g = idx[k]; if (!g) { g = idx[k] = { k, fecha: f.fecha, t: f.t, nombre: f.nombre, on: f.on, mon: f.mon, vn: null, interes: 0, amort: 0, total: 0, cli: [] }; grupos.push(g); } if (f.vn != null) g.vn = (g.vn || 0) + f.vn; g.interes += f.interes; g.amort += f.amort; g.total += f.total; g.cli.push(f); });
       n = grupos.length;
       grupos.slice(0, CAL.mostrar).forEach(g => {
         const ab = CAL.abierto === g.k;
-        cuerpo += mesFila(g) + `<tr class="clic ${g.fecha === hoy ? "hoy" : ""} ${esCob ? "cal-cob" : ""}" onclick="calAbrir('${esc(g.k)}')" title="Ver quiénes cobran"><td class="nw">${fmtFecha(g.fecha)}${esCob ? tildado : corte(g.fecha)}</td><td>${ab ? "▾" : "▸"} <b>${g.cli.length}</b> ${g.cli.length === 1 ? "comitente" : "comitentes"}</td>
+        cuerpo += mesFila(g) + `<tr class="clic ${g.fecha === hoy ? "hoy" : ""} ${esCob ? "cal-cob" : ""}" onclick="calAbrir('${esc(g.k)}')" title="Ver quiénes cobran"><td class="nw">${fmtFecha(g.fecha)}${esCob ? tildado(g.cli[0]) : corte(g.fecha)}</td><td>${ab ? "▾" : "▸"} <b>${g.cli.length}</b> ${g.cli.length === 1 ? "comitente" : "comitentes"}</td>
           <td><b>${esc(g.t)}</b>${g.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(g.nombre)}</td><td>${vnTxt(g.vn)}</td>
           ${split(g)}<td><b>${calNum(g.total)}</b></td><td>${g.mon}</td></tr>`;
         if (ab) cuerpo += `<tr><td colspan="9" style="background:var(--bg-card2);padding:8px 16px"><div class="table-wrap"><table><thead><tr><th>Comitente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>${esCob ? "Cobró" : "Cobra"}</th></tr></thead><tbody>${g.cli.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${calLinkCli(f)}</td><td>${vnTxt(f.vn)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b> ${g.mon}</td></tr>`).join("")}</tbody></table></div></td></tr>`;
       });
     } else {
       lista.slice(0, CAL.mostrar).forEach(f => {
-        cuerpo += mesFila(f) + `<tr class="${f.fecha === hoy ? "hoy" : ""} ${esCob ? "cal-cob" : ""}"><td class="nw">${fmtFecha(f.fecha)}${esCob ? tildado : corte(f.fecha)}</td><td>${calLinkCli(f)}</td>
+        cuerpo += mesFila(f) + `<tr class="${f.fecha === hoy ? "hoy" : ""} ${esCob ? "cal-cob" : ""}"><td class="nw">${fmtFecha(f.fecha)}${esCob ? tildado(f) : corte(f.fecha)}</td><td>${calLinkCli(f)}</td>
           <td><b>${esc(f.t)}</b>${f.on ? `<span class="cal-on">ON</span>` : ""}</td><td class="muted">${esc(f.nombre)}</td><td>${vnTxt(f.vn)}</td>
           ${split(f)}<td><b>${calNum(f.total)}</b></td><td>${f.mon}</td></tr>`;
       });
@@ -179,7 +188,7 @@ function renderCalendario(clientes) {
         <tbody>${cuerpo}</tbody><tfoot>${pie}</tfoot>
       </table></div>
       ${filasTabla > CAL.mostrar ? `<p class="mk-nota">Se muestran los primeros ${CAL.mostrar} ${CAL.vista === "venc" ? "vencimientos" : "pagos"} de cada sección (hasta ${filasTabla}). <a href="#" onclick="calMas();return false">Mostrar más</a> · las descargas llevan todos.</p>` : ""}
-      <p class="mk-nota">Por cobrar: montos teóricos del cronograma de cada emisión sobre el VN que tiene cada cliente, en la moneda de cada instrumento. Fuente: bonistas.com y cronogramas de ONs. Ya cobrado: lo que Gallo acreditó en cada cuenta (renta y amortización juntas, sin desglose ni VN).${sinCobros ? " Todavía no hay cobros cargados desde Gallo." : ""}</p>
+      <p class="mk-nota">Por cobrar: montos teóricos del cronograma de cada emisión sobre el VN que tiene cada cliente, en la moneda de cada instrumento. Fuente: bonistas.com y cronogramas de ONs. Ya cobrado: lo que Gallo acreditó en cada cuenta (renta y amortización juntas, sin desglose ni VN). "A confirmar" (✓?): el pago venció hace menos de 30 días y todavía no figura acreditado; se muestra con el monto teórico.${sinCobros ? " Todavía no hay cobros cargados desde Gallo." : ""}</p>
     </section>`
     : `<p class="mk-vacio">${clientes.length ? (CAL.estado === "cob" ? (COBROS_ESTADO === "error" ? "" : "No hay cobros registrados con estos filtros.") : "No hay pagos con estos filtros.") : "Todavía no hay clientes cargados."}</p>`}`;
   if (foco) { const i = document.getElementById("calQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
@@ -196,7 +205,7 @@ function calBuscar(v) { CAL.q = v; CAL.mostrar = 150; clearTimeout(calTimer); ca
 
 const calCorto = v => (v >= 1e9 ? fmtMoney(v / 1e9, 1) + " B" : v >= 1e6 ? fmtMoney(v / 1e6, 1) + " M" : v >= 1e3 ? fmtMoney(v / 1e3, 0) + " k" : fmtMoney(v, 0));
 const calSumasMon = lista => { const s = {}; lista.forEach(f => { s[f.mon] = (s[f.mon] || 0) + f.total; }); return Object.entries(s).sort((a, b) => (a[0] === "USD" ? -1 : 1) - (b[0] === "USD" ? -1 : 1)); };
-const calClasePago = f => (f.cobrado ? "cob" : f.vence ? "ven" : "pend");
+const calClasePago = f => (f.confirmar ? "conf" : f.cobrado ? "cob" : f.vence ? "ven" : "pend");
 
 // Nombre del cliente como enlace a su cartera (misma salida que "Cartera" en el panel de la ALyC).
 const calLinkCli = f => `<a href="#" class="cal-cli" onclick="calAbrirCartera('${esc(f.cid)}');return false" title="Abrir la cartera de este cliente">${esc(f.cid)} <span class="muted">${esc(f.cnombre)}</span></a>`;
@@ -227,9 +236,9 @@ function calMesHTML(filas) {
     const lista = porDia[d] || [], fecha = `${pre}-${String(d).padStart(2, "0")}`;
     const pend = lista.filter(f => !f.cobrado && !f.vence);
     const nCup = pend.filter(f => f.interes > 0).length, nAm = pend.filter(f => f.amort > 0).length;
-    const nVen = lista.filter(f => f.vence && !f.cobrado).length, nCob = lista.filter(f => f.cobrado).length;
+    const nVen = lista.filter(f => f.vence && !f.cobrado).length, nCob = lista.filter(f => f.cobrado && !f.confirmar).length, nConf = lista.filter(f => f.confirmar).length;
     const tags = (nCup ? `<span class="cal-tg cup" title="Clientes que cobran cupón">cup ${nCup}</span>` : "") + (nAm ? `<span class="cal-tg am" title="Clientes que cobran amortización">am ${nAm}</span>` : "")
-      + (nVen ? `<span class="cal-tg ven" title="Clientes a los que se les vence el papel">vence ${nVen}</span>` : "") + (nCob ? `<span class="cal-tg cob" title="Clientes que ya cobraron">✓ ${nCob}</span>` : "");
+      + (nVen ? `<span class="cal-tg ven" title="Clientes a los que se les vence el papel">vence ${nVen}</span>` : "") + (nCob ? `<span class="cal-tg cob" title="Clientes que ya cobraron">✓ ${nCob}</span>` : "") + (nConf ? `<span class="cal-tg cob" title="Venció y todavía no figura acreditado en Gallo">✓? ${nConf}</span>` : "");
     const sumas = calSumasMon(lista).map(([mon, v]) => `${calSimbolo(mon)}${calCorto(v)}`).join(" · ");
     celdas += `<div class="cal-d ${fecha === hoy ? "hoy" : ""} ${lista.length ? "con" : ""} ${lista.length && lista.every(f => f.cobrado) ? "pasado" : ""}" ${lista.length ? `onclick="calDia('${fecha}')" role="button" tabindex="0"` : ""}>
       <span class="n">${d}</span>${tags ? `<div class="cal-tgs">${tags}</div>` : ""}${lista.length ? `<span class="cal-dcli">${new Set(lista.map(f => f.cid)).size} cli.</span><span class="cal-dtot">${sumas}</span>` : ""}</div>`;
@@ -257,13 +266,13 @@ function calModalDia(filas) {
   if (!del.length) return "";
   const grupos = {};
   del.forEach(f => (grupos[f.t + "|" + f.mon + "|" + calClasePago(f)] = grupos[f.t + "|" + f.mon + "|" + calClasePago(f)] || []).push(f));
-  const orden = { ven: 0, pend: 1, cob: 2 };
+  const orden = { ven: 0, pend: 1, conf: 2, cob: 3 };
   const bloques = Object.values(grupos).sort((a, b) => orden[calClasePago(a[0])] - orden[calClasePago(b[0])] || a[0].t.localeCompare(b[0].t)).map(g => {
     const f0 = g[0], clase = calClasePago(f0), tot = g.reduce((a, f) => a + f.total, 0);
-    const marca = clase === "ven" ? `<span class="cal-tg ven">VENCE EL PAPEL</span>` : clase === "cob" ? `<span class="cal-tg cob">✓ COBRADO</span>` : `<span class="cal-tg ${f0.amort > 0 && !(f0.interes > 0) ? "am" : "cup"}">${f0.interes > 0 && f0.amort > 0 ? "CUPÓN Y AMORTIZACIÓN" : f0.amort > 0 ? "AMORTIZACIÓN" : "CUPÓN"}</span>`;
+    const marca = clase === "ven" ? `<span class="cal-tg ven">VENCE EL PAPEL</span>` : clase === "conf" ? `<span class="cal-tg cob" title="Venció y todavía no figura acreditado en Gallo">✓? PAGÓ · A CONFIRMAR EN GALLO</span>` : clase === "cob" ? `<span class="cal-tg cob">✓ COBRADO</span>` : `<span class="cal-tg ${f0.amort > 0 && !(f0.interes > 0) ? "am" : "cup"}">${f0.interes > 0 && f0.amort > 0 ? "CUPÓN Y AMORTIZACIÓN" : f0.amort > 0 ? "AMORTIZACIÓN" : "CUPÓN"}</span>`;
     const filasCli = g.slice().sort((a, b) => b.total - a.total).map(f => `<tr><td>${calLinkCli(f)}</td><td>${f.vn == null ? "—" : fmtMoney(f.vn, 0)}</td><td>${f.interes ? calNum(f.interes) : "—"}</td><td>${f.amort ? calNum(f.amort) : "—"}</td><td><b>${calNum(f.total)}</b></td></tr>`).join("");
     return `<div class="cal-mod-bl"><div class="cal-mod-t"><b>${esc(f0.t)}</b>${f0.on ? `<span class="cal-on">ON</span>` : ""}<span class="muted"> ${esc(f0.nombre)}</span> ${marca}<span class="cal-mod-s">${g.length} ${g.length === 1 ? "cliente" : "clientes"} · ${calSimbolo(f0.mon)}${calNum(tot)}</span></div>
-      <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>${clase === "cob" ? "Cobró" : "Cobra"} (${f0.mon})</th></tr></thead><tbody>${filasCli}</tbody></table></div></div>`;
+      <div class="table-wrap"><table><thead><tr><th>Cliente</th><th>VN</th><th>Interés</th><th>Amortización</th><th>${clase === "cob" || clase === "conf" ? "Cobró" : "Cobra"} (${f0.mon})</th></tr></thead><tbody>${filasCli}</tbody></table></div></div>`;
   }).join("");
   return `<div class="cal-modal-bg" onclick="calCerrarDia(event)"><div class="cal-modal">
     <button class="cal-x" onclick="calCerrarDia()" aria-label="Cerrar">×</button>
@@ -317,7 +326,7 @@ function calExportarExcel() {
 
   const s1 = [["Calendario de Pagos — Cartera de ONs y Bonos"], [`${calDescripcion()}  ·  al ${fstr}  ·  Montos estimados sobre VN`], [],
     ["Fecha de pago", "Fecha de corte", "Comitente", "Nombre", "Ticker", "Instrumento", "VN tenencia", "Interés", "Amort.", "Total", "Moneda", "Estado"]];
-  filas.forEach(f => s1.push(f.cobrado ? [fmtFecha(f.fecha), "", f.cid, f.cnombre, f.t, f.nombre, "", "", "", n2(f.total), f.mon, "Cobrado"] : [fmtFecha(f.fecha), fmtFecha(fechaCorte(f.fecha)), f.cid, f.cnombre, f.t, f.nombre, f.vn, n2(f.interes), n2(f.amort), n2(f.total), f.mon, "Por cobrar"]));
+  filas.forEach(f => s1.push(f.cobrado ? [fmtFecha(f.fecha), "", f.cid, f.cnombre, f.t, f.nombre, f.vn == null ? "" : f.vn, f.confirmar ? n2(f.interes) : "", f.confirmar ? n2(f.amort) : "", n2(f.total), f.mon, f.confirmar ? "Pagó, a confirmar" : "Cobrado"] : [fmtFecha(f.fecha), fmtFecha(fechaCorte(f.fecha)), f.cid, f.cnombre, f.t, f.nombre, f.vn, n2(f.interes), n2(f.amort), n2(f.total), f.mon, "Por cobrar"]));
   s1.push([]);
   let nTot = 0;
   mons.forEach(m => { if (tot[m]) { s1.push(["", "", "", "", "", `Total por cobrar ${m}`, "", n2(tot[m].interes), n2(tot[m].amort), n2(tot[m].total), m, ""]); nTot++; } if (totCob[m]) { s1.push(["", "", "", "", "", `Total cobrado ${m}`, "", "", "", n2(totCob[m].total), m, ""]); nTot++; } });
@@ -367,7 +376,7 @@ function calExportarPDF() {
   doc.text("Calendario de Pagos", 40, 80);
   doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(100, 116, 139);
   doc.text(`Fecha: ${new Date().toLocaleDateString("es-AR")}   ·   ${calDescripcion()}`, 40, 96);
-  const body = filas.map(f => [f.cobrado ? `${fmtFecha(f.fecha)}\ncobrado` : `${fmtFecha(f.fecha)}\ncorte ${fmtFecha(fechaCorte(f.fecha))}`, `${f.cid} ${f.cnombre}`, f.t, f.nombre, f.vn == null ? "—" : fmtMoney(f.vn, 0), f.interes ? calNum(f.interes) : "—", f.amort ? calNum(f.amort) : "—", calNum(f.total), f.mon]);
+  const body = filas.map(f => [f.cobrado ? `${fmtFecha(f.fecha)}\n${f.confirmar ? "pagó, a confirmar" : "cobrado"}` : `${fmtFecha(f.fecha)}\ncorte ${fmtFecha(fechaCorte(f.fecha))}`, `${f.cid} ${f.cnombre}`, f.t, f.nombre, f.vn == null ? "—" : fmtMoney(f.vn, 0), f.interes ? calNum(f.interes) : "—", f.amort ? calNum(f.amort) : "—", calNum(f.total), f.mon]);
   doc.autoTable({
     startY: 110,
     head: [["Fecha de pago y corte", "Comitente", "Ticker", "Instrumento", "VN", "Interés", "Amortización", "Total", "Mon."]],

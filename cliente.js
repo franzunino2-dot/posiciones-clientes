@@ -153,22 +153,41 @@ function flujosDe(t) {
   return null;
 }
 
-// Pagos futuros de la cartera: cantidad (VN) x flujo por 100 VN.
-function pagosCliente(cli) {
+// Pagos de bonos que ya vencieron (los guarda el servidor: el feed de bonistas los saca apenas pasan).
+function flujosPasadosDe(t) {
+  const P = (PAGOS && PAGOS.pasados) || {}, T = String(t).toUpperCase(), base = baseTicker(T);
+  const bop = T.replace(/^BPO([A-D]\d)$/, "BP$1D");
+  for (const k of [T, bop, base + "D", base + "C", base + "O"]) if (P[k]) return P[k].map(f => ({ fecha: f[0], cupon: f[1], amort: f[2], mon: f[3] }));
+  return [];
+}
+
+// Días hacia atrás en los que un pago vencido sin cobro acreditado sigue en el calendario como "a confirmar".
+const DIAS_A_CONFIRMAR = 30;
+
+// Pagos de la cartera: cantidad (VN) x flujo por 100 VN. Por defecto, los que vienen; con pasadosDias, también los vencidos hace hasta esa cantidad de días.
+function pagosCliente(cli, opc = {}) {
   const hoy = todayStr();
+  const desde = opc.pasadosDias ? new Date(Date.now() - opc.pasadosDias * 86400000).toISOString().slice(0, 10) : hoy;
   const tc = cli.tc || 0;
   const salida = [];
   posicionesCliente(cli).forEach(p => {
     if (p.c <= 0) return;
-    const fl = flujosDe(p.t);
-    if (!fl) return;
-    fl.filter(f => f.fecha >= hoy && (f.cupon > 0 || f.amort > 0)).forEach(f => {
+    let fl = flujosDe(p.t) || [];
+    if (opc.pasadosDias) { const ya = new Set(fl.map(f => f.fecha)); fl = fl.concat(flujosPasadosDe(p.t).filter(f => !ya.has(f.fecha))); }
+    if (!fl.length) return;
+    fl.filter(f => f.fecha >= desde && (f.cupon > 0 || f.amort > 0)).forEach(f => {
       const fx = f.mon === "USD" ? tc : 1;
       const cupon = p.c * f.cupon / 100 * fx, amort = p.c * f.amort / 100 * fx;
-      salida.push({ t: p.t, n: p.n, fecha: f.fecha, cupon, amort, ars: cupon + amort, vn: p.c, mon: f.mon, cuponOrig: p.c * f.cupon / 100, amortOrig: p.c * f.amort / 100, clase: claseActivo(p) });
+      salida.push({ t: p.t, n: p.n, fecha: f.fecha, cupon, amort, ars: cupon + amort, vn: p.c, mon: f.mon, cuponOrig: p.c * f.cupon / 100, amortOrig: p.c * f.amort / 100, clase: claseActivo(p), pasado: f.fecha < hoy });
     });
   });
   return salida.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.t.localeCompare(b.t));
+}
+
+// Pagos que ya vencieron y todavía no tienen su cobro acreditado en Gallo (se compara con los cobros reales de la cuenta, ±5 días).
+function pagosPorConfirmar(cli, cobros) {
+  const hay = (t, f) => (cobros || []).some(c => baseTicker(c.t) === baseTicker(t) && Math.abs(Date.parse(c.f) - Date.parse(f)) <= 5 * 86400000);
+  return pagosCliente(cli, { pasadosDias: DIAS_A_CONFIRMAR }).filter(p => p.pasado && !hay(p.t, p.fecha));
 }
 
 function fmtFecha(f) {
@@ -731,14 +750,20 @@ function cvModalDia(cli, eventos) {
   const f = clienteVista.dia;
   const del = eventos.filter(e => e.fecha === f);
   if (!del.length) return "";
-  const nCup = del.filter(e => e.tipo === "Cupón").length, nAm = del.filter(e => e.tipo === "Amortización").length, nCob = del.filter(e => e.cobrado).length;
+  const nCup = del.filter(e => e.tipo === "Cupón" && !e.confirmar).length, nAm = del.filter(e => e.tipo === "Amortización" && !e.confirmar).length, nCob = del.filter(e => e.cobrado).length, nConf = del.filter(e => e.confirmar).length;
   const total = del.reduce((a, e) => a + e.ars, 0);
   const porTicker = {};
   del.forEach(e => (porTicker[e.t] = porTicker[e.t] || []).push(e));
   const bloques = Object.entries(porTicker).map(([t, lista]) => `
     <div class="cv-mod-bloque">
       <div class="cv-mod-t"><b>${esc(t)}</b><span class="cv-sub">${esc(lista[0].clase)} · ${esc(titulo(lista[0].n))}</span></div>
-      ${lista.map(e => e.cobrado ? `
+      ${lista.map(e => e.confirmar ? `
+        <div class="cv-mod-ev cob">
+          <div class="cv-mod-h"><span><i class="cv-pt cob"></i>Pagó, a confirmar · ${e.tipo}</span><b>${fmtMon(cli, e.ars)}</b></div>
+          <div class="cv-mod-d"><span>Venció y todavía no figura acreditado en tu cuenta</span><span></span></div>
+          <div class="cv-mod-d"><span>Cantidad (VN)</span><span>${fmtMoney(e.vn, 0)}</span></div>
+          ${e.mon === "USD" ? `<div class="cv-mod-d"><span>Monto original</span><span>USD ${fmtMoney(e.orig, 2)}</span></div>` : ""}
+        </div>` : e.cobrado ? `
         <div class="cv-mod-ev cob">
           <div class="cv-mod-h"><span><i class="cv-pt cob"></i>Cobrado</span><b>${fmtMon(cli, e.ars)}</b></div>
           <div class="cv-mod-d"><span>Renta y amortización acreditadas en tu cuenta</span><span></span></div>
@@ -757,7 +782,7 @@ function cvModalDia(cli, eventos) {
         <button class="cv-x" onclick="cvCerrarDia()" aria-label="Cerrar">×</button>
         <h3>${fechaLarga(f)}</h3>
         <div class="cv-mod-res">
-          <span>${nCup ? `<span class="cv-tag cup">${nCup} Cupón</span>` : ""}${nAm ? `<span class="cv-tag am">${nAm} Amortización</span>` : ""}${nCob ? `<span class="cv-tag cob">✓ ${nCob} Cobrado</span>` : ""}</span>
+          <span>${nCup ? `<span class="cv-tag cup">${nCup} Cupón</span>` : ""}${nAm ? `<span class="cv-tag am">${nAm} Amortización</span>` : ""}${nCob ? `<span class="cv-tag cob">✓ ${nCob} Cobrado</span>` : ""}${nConf ? `<span class="cv-tag cob">✓? ${nConf} a confirmar</span>` : ""}</span>
           <b>${fmtMon(cli, total)}</b>
         </div>
         ${bloques}
@@ -785,9 +810,10 @@ function cvCalendario(cli) {
   const clavesCobro = new Set(cobrados.map(e => baseTicker(e.t) + "|" + e.fecha));
   const futuros = eventosPago(pagos, "Todos").filter(e => !clavesCobro.has(baseTicker(e.t) + "|" + e.fecha));
   const ordenar = lista => lista.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.t.localeCompare(b.t));
-  const todos = ordenar([...futuros, ...cobrados]);
+  const confirmar = eventosPago(pagosPorConfirmar(cli, (COBROS || []).filter(c => c.id === cli.id)), "Todos").map(e => ({ ...e, confirmar: true }));
+  const todos = ordenar([...futuros, ...cobrados, ...confirmar]);
   const filtro = clienteVista.calTipo;
-  const eventos = filtro === "Cobrados" ? cobrados : filtro === "Todos" ? todos : futuros.filter(e => e.tipo === filtro);
+  const eventos = filtro === "Cobrados" ? [...cobrados, ...confirmar] : filtro === "Todos" ? todos : futuros.filter(e => e.tipo === filtro);
   const prefijo = `${y}-${String(m + 1).padStart(2, "0")}`;
   const delMes = eventos.filter(e => e.fecha.startsWith(prefijo));
   const porDia = {};
@@ -800,13 +826,13 @@ function cvCalendario(cli) {
   for (let d = 1; d <= diasMes; d++) {
     const lista = porDia[d] || [];
     const fecha = `${prefijo}-${String(d).padStart(2, "0")}`;
-    const nCup = lista.filter(e => e.tipo === "Cupón").length, nAm = lista.filter(e => e.tipo === "Amortización").length, nCob = lista.filter(e => e.cobrado).length;
+    const nCup = lista.filter(e => e.tipo === "Cupón" && !e.confirmar).length, nAm = lista.filter(e => e.tipo === "Amortización" && !e.confirmar).length, nCob = lista.filter(e => e.cobrado).length, nConf = lista.filter(e => e.confirmar).length;
     const suma = lista.reduce((a, e) => a + e.ars, 0);
-    const tags = (nCup ? `<span class="cv-tag cup">•${nCup}</span>` : "") + (nAm ? `<span class="cv-tag am">•${nAm}</span>` : "") + (nCob ? `<span class="cv-tag cob">✓${nCob}</span>` : "");
-    celdas += `<div class="cv-dia ${fecha === hoyStr ? "hoy" : ""} ${lista.length ? "con" : ""} ${lista.length && lista.every(e => e.cobrado) ? "pasado" : ""}" ${lista.length ? `onclick="cvDia('${fecha}')" role="button" tabindex="0"` : ""}>
+    const tags = (nCup ? `<span class="cv-tag cup">•${nCup}</span>` : "") + (nAm ? `<span class="cv-tag am">•${nAm}</span>` : "") + (nCob ? `<span class="cv-tag cob">✓${nCob}</span>` : "") + (nConf ? `<span class="cv-tag cob" title="Venció y todavía no figura acreditado en tu cuenta">✓?${nConf}</span>` : "");
+    celdas += `<div class="cv-dia ${fecha === hoyStr ? "hoy" : ""} ${lista.length ? "con" : ""} ${lista.length && lista.every(e => e.cobrado || e.confirmar) ? "pasado" : ""}" ${lista.length ? `onclick="cvDia('${fecha}')" role="button" tabindex="0"` : ""}>
       <span class="cv-num">${d}</span>${tags ? `<div class="cv-tags">${tags}</div>` : ""}${lista.length ? `<span class="cv-dtot">${fmtCorto(cli, suma)}</span>` : ""}</div>`;
   }
-  const totalMes = delMes.reduce((a, e) => a + e.ars, 0), cobradoMes = delMes.filter(e => e.cobrado).reduce((a, e) => a + e.ars, 0);
+  const totalMes = delMes.reduce((a, e) => a + e.ars, 0), cobradoMes = delMes.filter(e => e.cobrado || e.confirmar).reduce((a, e) => a + e.ars, 0);
 
   // Cashflow de la cartera por mes: lo cobrado y lo que falta cobrar.
   const tickers = [...new Set(todos.map(e => e.t))].sort();
@@ -815,14 +841,14 @@ function cvCalendario(cli) {
   if (!cf.length) cuerpoCf = `<p class="cv-vacio">No hay pagos${clienteVista.cashTicker ? " para ese activo" : " cobrados ni por cobrar en esta cartera"}.</p>`;
   else if (clienteVista.cashModo === "tabla") {
     // Primero lo que falta cobrar (de la fecha más próxima), después lo cobrado (lo más reciente arriba).
-    const fila = [...cf.filter(e => !e.cobrado), ...cf.filter(e => e.cobrado).sort((a, b) => b.fecha.localeCompare(a.fecha))];
+    const fila = [...cf.filter(e => !e.cobrado && !e.confirmar), ...cf.filter(e => e.cobrado || e.confirmar).sort((a, b) => b.fecha.localeCompare(a.fecha))];
     cuerpoCf = `<div class="cv-tabla"><table>
       <thead><tr><th>Fecha</th><th>Ticker</th><th>Estado</th><th class="n">Cantidad (VN)</th><th class="n">Monto</th></tr></thead>
-      <tbody>${fila.slice(0, 80).map(e => `<tr class="${e.cobrado ? "cv-cobrado" : ""}"><td class="nw">${fmtFecha(e.fecha)}</td><td><b>${esc(e.t)}</b></td><td>${e.cobrado ? `<i class="cv-pt cob"></i>Cobrado` : `<i class="cv-pt ${e.tipo === "Cupón" ? "cup" : "am"}"></i>${e.tipo}`}</td><td class="n">${e.vn == null ? "—" : fmtMoney(e.vn, 0)}</td><td class="n"><b>${fmtMon(cli, e.ars)}</b></td></tr>`).join("")}</tbody>
+      <tbody>${fila.slice(0, 80).map(e => `<tr class="${e.cobrado || e.confirmar ? "cv-cobrado" : ""}"><td class="nw">${fmtFecha(e.fecha)}</td><td><b>${esc(e.t)}</b></td><td>${e.confirmar ? `<i class="cv-pt cob"></i>Pagó, a confirmar` : e.cobrado ? `<i class="cv-pt cob"></i>Cobrado` : `<i class="cv-pt ${e.tipo === "Cupón" ? "cup" : "am"}"></i>${e.tipo}`}</td><td class="n">${e.vn == null ? "—" : fmtMoney(e.vn, 0)}</td><td class="n"><b>${fmtMon(cli, e.ars)}</b></td></tr>`).join("")}</tbody>
     </table></div>${fila.length > 80 ? `<p class="cv-nota">Se muestran los primeros 80 pagos de ${fila.length}.</p>` : ""}`;
   } else {
     const porMes = {};
-    cf.forEach(e => { const k = e.fecha.slice(0, 7); const x = porMes[k] || (porMes[k] = { cup: 0, am: 0, cob: 0 }); if (e.cobrado) x.cob += e.ars; else if (e.tipo === "Cupón") x.cup += e.ars; else x.am += e.ars; });
+    cf.forEach(e => { const k = e.fecha.slice(0, 7); const x = porMes[k] || (porMes[k] = { cup: 0, am: 0, cob: 0 }); if (e.cobrado || e.confirmar) x.cob += e.ars; else if (e.tipo === "Cupón") x.cup += e.ars; else x.am += e.ars; });
     const claves = Object.keys(porMes).sort();
     const meses = []; // línea de tiempo continua, con los meses sin pagos vacíos
     for (let [yy, mm] = claves[0].split("-").map(Number); `${yy}-${String(mm).padStart(2, "0")}` <= claves[claves.length - 1];) { meses.push(`${yy}-${String(mm).padStart(2, "0")}`); mm++; if (mm > 12) { mm = 1; yy++; } }
