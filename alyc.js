@@ -41,6 +41,23 @@ function fmtAlyc(v) {
 const ALYC = { q: "", fin: false, prod: "", clientes: [], productores: [], cash: { mon: "ARS", prod: "", todos: false } };
 const alycFinanciada = c => (c.pesos.cuentaCorriente || 0) < 0 || (c.dolares.cuentaCorrienteUSD || 0) < 0;
 const alycNumero = (n, d = 0) => fmtMoney(n, d);
+const alycSimb = mon => (mon === "USD" ? "USD " : "$ ");
+// Costo promedio de compra de una tenencia, con el precio de hoy y lo que lleva ganado o perdido. Con * cuando el costo lo informa Gallo
+// porque el historial de la cuenta no tiene compras que coincidan (el resto es el promedio ponderado de las compras).
+function alycCostoTxt(x) {
+  if (!(x.co > 0)) return '<span class="muted">costo prom. —</span>';
+  const v = x.pr > 0 ? (x.pr / x.co - 1) * 100 : null;
+  return `<span class="muted" title="${x.propio ? "Promedio ponderado de las compras de la cuenta" : "Costo informado por Gallo: el historial de la cuenta no tiene compras que coincidan"}">costo prom. <b style="color:var(--text)">${alycSimb(x.mon)}${alycNumero(x.co, x.co < 100 ? 2 : 0)}${x.propio ? "" : "*"}</b>${x.pr > 0 ? ` · hoy ${alycSimb(x.mon)}${alycNumero(x.pr, x.pr < 100 ? 2 : 0)}` : ""}${v === null ? "" : ` <span class="${v < 0 ? "neg" : "pos"}">(${v > 0 ? "+" : ""}${fmtPct(v)})</span>`}</span>`;
+}
+// Costo promedio ponderado de todos los que tienen el papel, por moneda: sum(cantidad x costo) / sum(cantidad con costo).
+function alycCostoPonderado(con) {
+  const g = {};
+  con.forEach(r => r.ten.forEach(x => { const k = g[x.mon] || (g[x.mon] = { q: 0, qc: 0, qco: 0, n: 0, nc: 0, pr: 0 }); k.q += x.c; k.n++; if (x.pr > 0) k.pr = x.pr; if (x.co > 0) { k.qc += x.c; k.qco += x.c * x.co; k.nc++; } }));
+  return Object.entries(g).filter(([, k]) => k.qc > 0).map(([mon, k]) => {
+    const co = k.qco / k.qc, v = k.pr > 0 ? (k.pr / co - 1) * 100 : null;
+    return `costo promedio ponderado <b>${alycSimb(mon)}${alycNumero(co, co < 100 ? 2 : 0)}</b>${k.pr > 0 ? ` · hoy ${alycSimb(mon)}${alycNumero(k.pr, k.pr < 100 ? 2 : 0)}` : ""}${v === null ? "" : ` (<span class="${v < 0 ? "neg" : "pos"}">${v > 0 ? "+" : ""}${fmtPct(v)}</span>)`}${k.nc < k.n ? ` <span class="muted">· ${k.nc} de ${k.n} con costo</span>` : ""}`;
+  });
+}
 
 // Tenencias de un cliente que coinciden con el ticker buscado: [{ t, c, ars }]. El ticker coincide exacto, sin la letra de moneda (YM34D, YM34C
 // y YM34O son el mismo papel) o por el comienzo.
@@ -50,7 +67,7 @@ function alycTenenciasDe(c, T, exacto) {
   [["ARS", c.detallePesos], ["USD", c.detalleDolares]].forEach(([mon, arr]) => (arr || []).forEach(p => {
     const t = String(p.t || "").toUpperCase();
     if (t !== T && base(t) !== base(T) && (exacto || !t.startsWith(T))) return;
-    lista.push({ t: tickerMoneda(p, mon), c: p.c, ars: p.c * (p.factorUnidad !== undefined ? p.factorUnidad : 1) * p.p * (mon === "USD" ? (p.tcPos || c.tc || 0) : 1) });
+    lista.push({ t: tickerMoneda(p, mon), c: p.c, ars: p.c * (p.factorUnidad !== undefined ? p.factorUnidad : 1) * p.p * (mon === "USD" ? (p.tcPos || c.tc || 0) : 1), co: p.co || 0, pr: p.p || 0, mon, propio: !!p.costoDeCompras });
   }));
   return lista;
 }
@@ -92,7 +109,7 @@ function alycFilasHtml() {
       <td>${esc(c.id)} · ${esc(titulo(c.nombre))}</td><td class="muted">${esc(c.productor || "")}</td>
       <td class="${fin ? "neg" : "muted"}">${fin ? saldo : "—"}</td>
       <td>${fmtAlyc(valorAlyc(c, c.totalPortfolio || 0))}</td>
-      ${hayTicker ? `<td>${ten.length ? ten.map(x => `<b>${esc(x.t)}</b> ${alycNumero(x.c)}`).join("<br>") : '<span class="muted">—</span>'}</td>` : ""}
+      ${hayTicker ? `<td>${ten.length ? ten.map(x => `<b>${esc(x.t)}</b> ${alycNumero(x.c)}<br>${alycCostoTxt(x)}`).join("<br>") : '<span class="muted">—</span>'}</td>` : ""}
       <td><button onclick="verComitenteAlyc('${esc(c.id)}')">Cartera</button> <button onclick="abrirVistaCliente('${esc(c.id)}', true)">Ver como cliente</button></td>
     </tr>`;
   }).join("");
@@ -109,13 +126,13 @@ function alycPintarLista() {
   let resumenTicker = "";
   if (hayTicker) {
     const con = res.filter(r => r.ten.length), ars = con.reduce((s, r) => s + r.ten.reduce((a, x) => a + x.ars, 0), 0);
-    resumenTicker = `<p style="margin:0 0 10px;font-size:13px"><b>${con.length}</b> ${con.length === 1 ? "comitente tiene" : "comitentes tienen"} <b>${esc(ALYC.q.trim().toUpperCase())}</b> · valor total $ ${alycNumero(ars)}</p>`;
+    resumenTicker = `<p style="margin:0 0 10px;font-size:13px"><b>${con.length}</b> ${con.length === 1 ? "comitente tiene" : "comitentes tienen"} <b>${esc(ALYC.q.trim().toUpperCase())}</b> · valor total $ ${alycNumero(ars)}${alycCostoPonderado(con).map(t => ` · ${t}`).join("")}</p>`;
   }
   cuerpo.innerHTML = `
     ${chips.length ? `<p class="muted" style="margin:0 0 8px;font-size:12px">${chips.join(" · ")}</p>` : ""}
     ${resumenTicker}
     <p class="muted" style="margin:0 0 8px;font-size:12px">${res.length} de ${ALYC.clientes.length} comitentes</p>
-    <div class="table-wrap"><table id="tablaAlycCom"><thead><tr><th>Comitente</th><th>Productor</th><th>Financiación</th><th>Valor portafolio</th>${hayTicker ? "<th>Tenencia</th>" : ""}<th></th></tr></thead><tbody>${filas || '<tr><td colspan="6" class="muted">Ningún comitente coincide.</td></tr>'}</tbody></table></div>`;
+    <div class="table-wrap"><table id="tablaAlycCom"><thead><tr><th>Comitente</th><th>Productor</th><th>Financiación</th><th>Valor portafolio</th>${hayTicker ? "<th>Tenencia y costo promedio</th>" : ""}<th></th></tr></thead><tbody>${filas || '<tr><td colspan="6" class="muted">Ningún comitente coincide.</td></tr>'}</tbody></table></div>`;
   document.querySelectorAll("#alycProd tr[data-prod]").forEach(tr => tr.classList.toggle("sel", tr.dataset.prod === ALYC.prod && !!ALYC.prod));
   const card = document.getElementById("alycCardFin");
   if (card) card.classList.toggle("sel", ALYC.fin);
