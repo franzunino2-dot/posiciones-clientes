@@ -512,6 +512,133 @@ function cvInicio(cli) {
 // Importe de una posición en su propia moneda (pesos o dólares), nunca convertido con un tipo de cambio.
 const mnPos = (p, v) => (v < 0 ? "-" : "") + (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(Math.abs(v), p.mon === "USD" ? 2 : 0);
 
+let CV_PDF = null; // últimos datos de Posiciones, para el PDF
+
+// ---------- PDF de la posición ----------
+// Mismo contenido que la pantalla Posiciones, con la identidad de Equanima: logo, azul profundo #0e3852, celeste #4ab0ce, Helvetica.
+function cvDescargarPDF() {
+  const D = CV_PDF;
+  if (!D) return;
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("No se pudo generar el PDF"); return; }
+  const { cli, pos, secciones, total, costo, pnlNoReal, realizado, pnlTotal, pnlPct, sPesos, sd, usdTxt } = D;
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: "pt", format: "a4", orientation: "landscape" });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 40;
+  const DEEP = [14, 56, 82], ACC = [74, 176, 206], SOFT = [237, 241, 244], MUTED = [68, 96, 110], VERDE = [20, 149, 107], ROJO = [217, 74, 74];
+  const hoy = new Date(), fechaTxt = hoy.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" }), horaTxt = hoy.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+  const color = v => (v < 0 ? ROJO : VERDE);
+  const sg = v => (v > 0 ? "+" : "");
+  const mon = v => fmtMon(cli, v);
+
+  // encabezado: logo, título y datos del cliente
+  try { doc.addImage(EQ_LOGO_PDF, "PNG", M, 28, 4.24 * 28, 28); } catch (e) { /* sin logo */ }
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(...MUTED);
+  doc.text("POSICIÓN DE CARTERA", W - M, 38, { align: "right" });
+  doc.text(`Al ${fechaTxt} · ${horaTxt} hs`, W - M, 51, { align: "right" });
+  doc.setDrawColor(...ACC); doc.setLineWidth(1.5); doc.line(M, 68, W - M, 68);
+  doc.setFont("helvetica", "bold"); doc.setFontSize(17); doc.setTextColor(...DEEP);
+  doc.text(String(cli.nombre || "").replace(/\s+/g, " ").trim(), M, 94);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(...MUTED);
+  doc.text(`Comitente ${cli.id}${cli.productor ? " · Productor " + cli.productor : ""}`, M, 109);
+
+  // tres cifras: valor, rendimiento y saldo
+  const cajas = [
+    ["VALOR DEL PORTAFOLIO", mon(cli.totalPortfolio), DEEP, `Costo base ${mon(costo)}   ·   Valor de mercado ${mon(total)}`],
+    ["RENDIMIENTO (P&L)", `${sg(pnlTotal)}${mon(pnlTotal)}  (${sg(pnlPct)}${fmtPct(pnlPct)})`, color(pnlTotal), `No realizado ${sg(pnlNoReal)}${mon(pnlNoReal)}   ·   Realizado ${realizado ? sg(realizado) + mon(realizado) : "—"}`],
+    ["SALDO EN CUENTA", mon(sPesos + sd.ars), sPesos + sd.ars < 0 ? ROJO : DEEP, `Pesos ${mon(sPesos)}   ·   USD MEP ${usdTxt(sd.mep)}${sd.tieneCable ? "   ·   USD cable " + usdTxt(sd.cable) : ""}`],
+  ];
+  const gap = 12, cw = (W - 2 * M - 2 * gap) / 3, y0 = 124, ch = 64;
+  cajas.forEach(([etq, valor, col, det], i) => {
+    const x = M + i * (cw + gap);
+    doc.setFillColor(...SOFT); doc.rect(x, y0, cw, ch, "F");
+    doc.setFillColor(...ACC); doc.rect(x, y0, 3, ch, "F");
+    doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...MUTED); doc.text(etq, x + 12, y0 + 15);
+    doc.setFont("helvetica", "bold"); doc.setFontSize(valor.length > 26 ? 12.5 : 16); doc.setTextColor(...col); doc.text(valor, x + 12, y0 + 38);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...MUTED); doc.text(det, x + 12, y0 + 54, { maxWidth: cw - 20 });
+  });
+
+  // tabla de posiciones, separada por moneda (pesos, dólar MEP, dólar cable)
+  const num = { halign: "right" };
+  const celda = (t, extra) => ({ content: t, styles: { ...num, ...(extra || {}) } });
+  const fila = p => {
+    const mn = v => (v < 0 ? "-" : "") + (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(Math.abs(v), p.mon === "USD" ? 2 : 0);
+    const pre = (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.p, 2);
+    const co = p.sinCosto ? "—" : (p.mon === "USD" ? "USD " : "$ ") + fmtMoney(p.co, 2) + (p.costoDeCompras ? "" : " *");
+    return [
+      { content: `${tickerMoneda(p)}\n${titulo(p.n || "")}`, styles: { fontStyle: "bold" } },
+      p.clase, celda(pre), celda(fmtMoney(p.c, 0)), celda(co), celda(p.sinCosto ? "—" : mn(p.costoN)), celda(mn(p.valorN), { fontStyle: "bold" }),
+      celda(p.sinCosto ? "—\nsin costo" : `${sg(p.pnlN)}${mn(p.pnlN)}\n${sg(p.varPct)}${fmtPct(p.varPct)}`, { textColor: p.sinCosto ? MUTED : color(p.pnlN) }),
+    ];
+  };
+  const bloques = [];
+  secciones.forEach(sec => {
+    const body = [];
+    const items = pos.filter(sec.sel);
+    if (!items.length && !sec.saldo) return;
+    const sum = k => items.reduce((a, p) => a + (p[k] || 0), 0);
+    const mn = v => (v < 0 ? "-" : "") + (sec.mon === "USD" ? "USD " : "$ ") + fmtMoney(Math.abs(v), sec.mon === "USD" ? 2 : 0);
+    body.push([{ content: `${sec.nombre.toUpperCase()}  ·  ${items.length} ${items.length === 1 ? "posición" : "posiciones"}`, colSpan: 8, styles: { fillColor: DEEP, textColor: 255, fontStyle: "bold", fontSize: 8 } }]);
+    items.forEach(p => body.push(fila(p)));
+    if (items.length) {
+      const costoS = sum("costoN"), valorS = sum("valorN"), pnlS = sum("pnlN");
+      body.push([{ content: `Subtotal posiciones en ${sec.mon === "USD" ? "dólares" : "pesos"}${sec.mon === "USD" && D.hayCable ? (sec.nombre === "Dólar cable" ? " (cable)" : " (MEP)") : ""}`, colSpan: 5, styles: { fontStyle: "bold", fillColor: SOFT } },
+        celda(mn(costoS), { fontStyle: "bold", fillColor: SOFT }), celda(mn(valorS), { fontStyle: "bold", fillColor: SOFT }), celda(sg(pnlS) + mn(pnlS), { fontStyle: "bold", fillColor: SOFT, textColor: color(pnlS) })]);
+    }
+    const saldoTxt = sec.mon === "USD" ? usdTxt(sec.saldo) : mn(sec.saldo);
+    body.push([{ content: sec.mon === "USD" ? (D.hayCable ? "Saldo en dólares " + (sec.nombre === "Dólar cable" ? "cable" : "MEP") : "Saldo en dólares") : "Saldo en pesos", colSpan: 6, styles: { fontStyle: "bold" } },
+      { content: saldoTxt, colSpan: 2, styles: { halign: "right", fontStyle: "bold", textColor: sec.saldo < 0 ? ROJO : DEEP } }]);
+    bloques.push(body);
+  });
+  if (!bloques.length) bloques.push([[{ content: "Sin posiciones.", colSpan: 8, styles: { halign: "center", textColor: MUTED } }]]);
+
+  const cabecera = [["Ticker", "Clase", { content: "Precio actual", styles: num }, { content: "Cantidad", styles: num }, { content: "Precio prom. compra", styles: num }, { content: "Costo base", styles: num }, { content: "Valor de mercado", styles: num }, { content: "P&L no realizado", styles: num }]];
+  const opcionesTabla = {
+    head: cabecera,
+    styles: { font: "helvetica", fontSize: 8, cellPadding: { top: 4, bottom: 4, left: 5, right: 5 }, lineColor: [219, 227, 232], lineWidth: 0.4, textColor: [14, 56, 82], valign: "middle" },
+    headStyles: { fillColor: ACC, textColor: [6, 32, 51], fontStyle: "bold", fontSize: 8 },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    columnStyles: { 0: { cellWidth: 200 }, 1: { cellWidth: 52 } },
+    margin: { left: M, right: M, top: 60, bottom: 54 },
+    didDrawPage: () => {
+      if (doc.internal.getCurrentPageInfo().pageNumber > 1) {
+        try { doc.addImage(EQ_LOGO_PDF, "PNG", M, 24, 4.24 * 18, 18); } catch (e) { /* sin logo */ }
+        doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(...MUTED);
+        doc.text(`${cli.id} · ${String(cli.nombre || "").replace(/\s+/g, " ").trim()}`, W - M, 36, { align: "right" });
+        doc.setDrawColor(...ACC); doc.setLineWidth(1); doc.line(M, 48, W - M, 48);
+      }
+    },
+  };
+  bloques.forEach((body, i) => {
+    let startY = i === 0 ? y0 + ch + 18 : doc.lastAutoTable.finalY + 10;
+    // si no entran el título de la moneda y al menos tres filas, la sección arranca en una página nueva
+    if (i > 0 && startY + 90 > H - 54) { doc.addPage(); startY = 60; }
+    doc.autoTable({ ...opcionesTabla, body, startY, showHead: i === 0 || startY === 60 ? "everyPage" : "never" });
+  });
+
+  // notas y pie con paginado
+  let yn = doc.lastAutoTable.finalY + 14;
+  const notas = [
+    "P&L no realizado = precio actual contra el costo promedio de compra. El precio promedio de compra es el costo promedio ponderado por unidad; una venta parcial no lo modifica.",
+    "* Costo informado por Gallo: el historial de la cuenta no tiene compras que coincidan con esta tenencia.",
+    "Cada moneda se muestra en su propia moneda, sin conversión. Los valores se calculan con los precios de mercado a la fecha y hora de emisión y son informativos; no constituyen una recomendación de inversión.",
+  ];
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...MUTED);
+  const lineas = notas.flatMap(t => doc.splitTextToSize(t, W - 2 * M));
+  if (yn + lineas.length * 10 > H - 54) { doc.addPage(); yn = 70; }
+  doc.text(lineas, M, yn, { lineHeightFactor: 1.3 });
+  const paginas = doc.getNumberOfPages();
+  for (let i = 1; i <= paginas; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(...DEEP); doc.setLineWidth(0.6); doc.line(M, H - 38, W - M, H - 38);
+    doc.setFont("helvetica", "bold"); doc.setFontSize(8); doc.setTextColor(...DEEP); doc.text("Equanima Securities", M, H - 24);
+    doc.setFont("helvetica", "normal"); doc.setTextColor(...MUTED);
+    doc.text(`Posición de cartera · Comitente ${cli.id} · ${fechaTxt}`, W / 2, H - 24, { align: "center" });
+    doc.text(`Página ${i} de ${paginas}`, W - M, H - 24, { align: "right" });
+  }
+  const limpio = String(cli.nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  doc.save(`Posicion_${cli.id}_${limpio}_${hoy.toISOString().slice(0, 10)}.pdf`);
+}
+
 function cvPortafolio(cli) {
   const tc = cli.tc || 0;
   const pos = posicionesCliente(cli).map(p => {
@@ -569,6 +696,7 @@ function cvPortafolio(cli) {
       + s.fila();
   };
   const cuerpoPosiciones = secciones.map(seccion).join("");
+  CV_PDF = { cli, pos, secciones, total, costo, pnlNoReal, realizado, pnlTotal, pnlPct, sPesos, sd, hayCable, usdTxt };
 
   return `
     <div class="cv-grid cv-grid3">
@@ -593,7 +721,7 @@ function cvPortafolio(cli) {
         <thead><tr><th>Ticker</th><th>Estado</th><th class="n">Precio actual</th><th>Clase</th><th class="n">Cantidad</th><th class="n">Precio prom. compra</th><th class="n">Costo base</th><th class="n">Valor de mercado</th><th class="n">P&amp;L no realizado</th></tr></thead>
         <tbody>${cuerpoPosiciones || `<tr><td colspan="9" class="cv-vacio">Sin posiciones.</td></tr>`}</tbody>
       </table></div>
-      <p class="cv-nota">P&amp;L no realizado = precio actual contra el costo promedio. El precio promedio de compra es el costo promedio ponderado por unidad: cada compra lo promedia y una venta parcial no lo cambia (su ganancia o pérdida va aparte, en Realizado).${pos.some(p => !p.sinCosto && !p.costoDeCompras) ? " Con asterisco (*): costo informado por Gallo, porque en el historial no hay compras que coincidan con la tenencia." : ""} Cada posición se muestra en su propia moneda, sin pasar por tipo de cambio: la letra del ticker dice en cuál está (O pesos, D dólar MEP, C dólar cable). Los totales de arriba sí usan la moneda elegida.${pos.some(p => p.sinCosto) ? " Las posiciones que ingresaron a la cuenta sin costo informado no entran en el rendimiento." : ""}</p>`)}
+      <p class="cv-nota">P&amp;L no realizado = precio actual contra el costo promedio. El precio promedio de compra es el costo promedio ponderado por unidad: cada compra lo promedia y una venta parcial no lo cambia (su ganancia o pérdida va aparte, en Realizado).${pos.some(p => !p.sinCosto && !p.costoDeCompras) ? " Con asterisco (*): costo informado por Gallo, porque en el historial no hay compras que coincidan con la tenencia." : ""} Cada posición se muestra en su propia moneda, sin pasar por tipo de cambio: la letra del ticker dice en cuál está (O pesos, D dólar MEP, C dólar cable). Los totales de arriba sí usan la moneda elegida.${pos.some(p => p.sinCosto) ? " Las posiciones que ingresaron a la cuenta sin costo informado no entran en el rendimiento." : ""}</p>`, `<button class="cv-link" onclick="cvDescargarPDF()">⬇ Descargar PDF</button>`)}
     ${cvTarjeta("Composición", `
       <div class="cv-donut-wrap">
         <div class="cv-donut" style="background:conic-gradient(${gradiente})"><div><span class="cv-sub">Total</span><b>${fmtMon(cli, total)}</b></div></div>
